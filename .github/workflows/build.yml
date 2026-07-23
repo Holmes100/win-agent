@@ -40,19 +40,29 @@ jobs:
         run: |
           # Boot the packaged server in demo mode and wait for /health to go 200.
           # This exercises the full frozen import chain (mcp/uvicorn/starlette/tools).
+          # Capture the exe's stdout/stderr so a startup crash is diagnosable.
+          $out = "$env:RUNNER_TEMP\wa.out"
+          $err = "$env:RUNNER_TEMP\wa.err"
           $p = Start-Process -FilePath "dist\win-agent.exe" `
               -ArgumentList "--demo","--host","127.0.0.1","--port","8765","--token","citest" `
-              -PassThru -WindowStyle Hidden
+              -PassThru -WindowStyle Hidden `
+              -RedirectStandardOutput $out -RedirectStandardError $err
           $ok = $false
-          for ($i = 0; $i -lt 20; $i++) {
+          for ($i = 0; $i -lt 30; $i++) {
             Start-Sleep -Seconds 2
+            if ($p.HasExited) { break }   # crashed early -> show why
             try {
               $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 http://127.0.0.1:8765/health
               if ($r.StatusCode -eq 200) { $ok = $true; break }
             } catch { }
           }
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          if (-not $ok) { throw "frozen exe did not become healthy on :8765" }
+          if (-not $ok) {
+            Write-Host "===== exe stdout ====="; Get-Content $out -ErrorAction SilentlyContinue
+            Write-Host "===== exe stderr ====="; Get-Content $err -ErrorAction SilentlyContinue
+            Write-Host "===== exit code ====="; $p.ExitCode
+            throw "frozen exe did not become healthy on :8765"
+          }
           Write-Host "frozen exe healthy ✅"
 
       - name: Upload artifact

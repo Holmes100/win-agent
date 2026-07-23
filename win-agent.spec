@@ -17,7 +17,8 @@ datas, binaries, hiddenimports = [], [], []
 
 # These pull in a lot of dynamically-imported code, so collect them wholesale.
 for pkg in ["mcp", "starlette", "sse_starlette", "uvicorn", "uvicorn.logging",
-            "python_multipart", "pydantic", "pydantic_core", "httpx_sse", "anyio"]:
+            "python_multipart", "pydantic", "pydantic_core", "httpx_sse", "anyio",
+            "httpx", "httpcore", "h11", "sniffio", "certifi", "idna"]:
     try:
         d, b, h = collect_all(pkg)
         datas += d
