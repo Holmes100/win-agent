@@ -31,7 +31,7 @@ for pkg in ["mcp", "starlette", "sse_starlette", "uvicorn", "uvicorn.logging",
 hiddenimports += collect_submodules("psutil")
 
 a = Analysis(
-    ["win_agent/__main__.py"],
+    ["run.py"],
     pathex=[],
     binaries=binaries,
     datas=datas,
