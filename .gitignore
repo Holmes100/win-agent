@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+
+# Build / packaging
+build/
+dist/
+
+# Tooling caches
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local runtime / secrets
+.win-agent/
+.venv/
+venv/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

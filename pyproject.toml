@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "win-agent"
+version = "0.1.0"
+description = "A remote MCP tool server that lets an external agent diagnose and fix a Windows PC (SSH-like, but with structured tools)."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "win-agent" }]
+dependencies = [
+    "mcp",
+    "uvicorn",
+    "starlette",
+    "psutil",
+    "minidump",
+    "pywin32 ; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+win-agent = "win_agent.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["win_agent*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

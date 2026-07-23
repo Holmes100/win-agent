@@ -1,0 +1,70 @@
+name: build
+
+# Builds a single-file Windows .exe on a real Windows runner, smoke-tests it,
+# uploads it as an artifact on every push, and publishes it as a GitHub Release
+# when a v* tag is pushed.
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed by the release step to upload assets
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+          pip install pyinstaller
+
+      - name: Build exe
+        shell: pwsh
+        run: pyinstaller --clean --noconfirm win-agent.spec
+
+      - name: Smoke-test the frozen exe (demo mode)
+        shell: pwsh
+        run: |
+          # Boot the packaged server in demo mode and wait for /health to go 200.
+          # This exercises the full frozen import chain (mcp/uvicorn/starlette/tools).
+          $p = Start-Process -FilePath "dist\win-agent.exe" `
+              -ArgumentList "--demo","--host","127.0.0.1","--port","8765","--token","citest" `
+              -PassThru -WindowStyle Hidden
+          $ok = $false
+          for ($i = 0; $i -lt 20; $i++) {
+            Start-Sleep -Seconds 2
+            try {
+              $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 http://127.0.0.1:8765/health
+              if ($r.StatusCode -eq 200) { $ok = $true; break }
+            } catch { }
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          if (-not $ok) { throw "frozen exe did not become healthy on :8765" }
+          Write-Host "frozen exe healthy ✅"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-agent-exe
+          path: dist/win-agent.exe
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/win-agent.exe
+          generate_release_notes: true

@@ -1,0 +1,146 @@
+"""Command execution layer.
+
+Everything that touches the OS goes through :func:`run_command`. The actual
+"how do I run a shell command" is pluggable via :func:`set_backend`, so the
+tool logic can be unit-tested on non-Windows machines by feeding canned
+:class:`CommandResult` objects, and the server can run a :class:`DemoBackend`
+for local smoke-testing.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from dataclasses import dataclass
+from typing import Callable, Optional
+
+IS_WINDOWS = sys.platform == "win32"
+
+# A backend turns (command, shell, timeout) into a CommandResult. It is the
+# only seam between the tools and the real subprocess layer.
+Backend = Callable[[str, str, float], "CommandResult"]
+
+_backend: Optional[Backend] = None
+
+
+def set_backend(fn: Optional[Backend]) -> None:
+    """Install a backend (None restores the real subprocess backend)."""
+    global _backend
+    _backend = fn
+
+
+def get_backend() -> Optional[Backend]:
+    return _backend
+
+
+@dataclass
+class CommandResult:
+    command: str
+    returncode: int
+    stdout: str
+    stderr: str
+
+    @property
+    def ok(self) -> bool:
+        return self.returncode == 0
+
+
+def _build_argv(command: str, shell: str) -> list[str]:
+    if shell == "powershell":
+        exe = "powershell.exe" if IS_WINDOWS else "pwsh"
+        return [exe, "-NoProfile", "-NonInteractive", "-Command", command]
+    if shell == "cmd":
+        return ["cmd.exe", "/C", command]
+    # treat anything else as a posix shell (useful on the dev box)
+    return ["sh", "-c", command]
+
+
+def _real_run(command: str, shell: str, timeout: float) -> CommandResult:
+    import subprocess
+
+    argv = _build_argv(command, shell)
+    try:
+        proc = subprocess.run(
+            argv, capture_output=True, text=True, timeout=timeout
+        )
+        return CommandResult(
+            command=" ".join(argv),
+            returncode=proc.returncode,
+            stdout=proc.stdout or "",
+            stderr=proc.stderr or "",
+        )
+    except subprocess.TimeoutExpired as e:
+        return CommandResult(
+            command=" ".join(argv),
+            returncode=-1,
+            stdout=(e.stdout or "") if isinstance(e.stdout, str) else "",
+            stderr=f"TIMEOUT after {timeout}s\n" + ((e.stderr or "") if isinstance(e.stderr, str) else ""),
+        )
+    except FileNotFoundError as e:
+        return CommandResult(
+            command=" ".join(argv),
+            returncode=-1,
+            stdout="",
+            stderr=f"command not found: {e}",
+        )
+
+
+async def run_command(
+    command: str, shell: str = "powershell", timeout: float = 120.0
+) -> CommandResult:
+    """Run a command and return its result.
+
+    Honors an injected backend (tests / demo); otherwise runs the real
+    subprocess in a worker thread so we never block the event loop.
+    """
+    backend = _backend if _backend is not None else _real_run
+    return await asyncio.to_thread(backend, command, shell, timeout)
+
+
+async def run_ps(script: str, timeout: float = 120.0) -> CommandResult:
+    """Convenience: run a PowerShell script."""
+    return await run_command(script, shell="powershell", timeout=timeout)
+
+
+class DemoBackend:
+    """Returns canned, plausible outputs for a few scripts.
+
+    Lets the server run end-to-end on a non-Windows dev box so the MCP wiring,
+    auth middleware and UI can be exercised without a real PC. Not for
+    production. Cross-platform tools (psutil) are NOT mocked — they return real
+    data about the dev machine.
+    """
+
+    def __init__(self) -> None:
+        sysinfo = '{"hostname":"DESKTOP-ABC123","os":"Microsoft Windows 11 Pro (build 22631)","version":"10.0.22631","last_boot":"2026-07-23T08:12:00","uptime_hours":16.4,"manufacturer":"Dell Inc.","model":"XPS 15 9520","cpu":"12th Gen Intel(R) Core(TM) i7-12700H","ram_gb":32.0,"free_ram_gb":8.1}'
+        bugcheck = (
+            '[{"TimeCreated":"2026-07-22T21:44:10","Message":"The computer has rebooted from a '
+            'bugcheck. The bugcheck was: 0x000000D1 (0x0000000000000000, 0x0000000000000002, '
+            '0x0000000000000008, 0x000000000000f7c0). A dump was saved in: '
+            'C:\\\\Windows\\\\Minidump\\\\072226-12345-01.dmp."},'
+            '{"TimeCreated":"2026-07-20T10:02:55","Message":"The computer has rebooted from a '
+            'bugcheck. The bugcheck was: 0x0000009f (0x0000000000000003, 0x0000000000000000, '
+            '0x0000000000000000, 0x0000000000000000)."}]'
+        )
+        services = (
+            '[{"Name":"Spooler","DisplayName":"Print Spooler","State":"Running","StartMode":"Auto"},'
+            '{"Name":"wuauserv","DisplayName":"Windows Update","State":"Stopped","StartMode":"Manual"},'
+            '{"Name":"bthserv","DisplayName":"Bluetooth Support Service","State":"Stopped","StartMode":"Manual"}]'
+        )
+        disks = '[{"DeviceId":"0","FriendlyName":"Samsung SSD 980","MediaType":"SSD","HealthStatus":"Healthy","OperationalStatus":"OK","SizeGB":953.9}]'
+        dumps = '[{"Path":"C:\\\\Windows\\\\Minidump\\\\072226-12345-01.dmp","SizeKB":4096,"LastWrite":"2026-07-22T21:44:12"}]'
+        self._canned: list[tuple[str, CommandResult]] = [
+            ("Win32_OperatingSystem", CommandResult("ps", 0, sysinfo, "")),
+            ("Microsoft-Windows-WER-SystemErrorReporting", CommandResult("ps", 0, bugcheck, "")),
+            ("Win32_Service", CommandResult("ps", 0, services, "")),
+            ("Get-PhysicalDisk", CommandResult("ps", 0, disks, "")),
+            ("Minidump", CommandResult("ps", 0, dumps, "")),
+        ]
+
+    def __call__(self, command: str, shell: str, timeout: float) -> CommandResult:
+        for needle, result in self._canned:
+            if needle in command:
+                return CommandResult(command=result.command, returncode=result.returncode,
+                                     stdout=result.stdout, stderr=result.stderr)
+        # Default: empty success so uncanned reads degrade gracefully.
+        return CommandResult(command="demo", returncode=0, stdout="", stderr="")

@@ -1,0 +1,137 @@
+# win-agent
+
+**A remote MCP tool server that lets an external agent diagnose and fix a Windows PC.**
+
+It is **not** an agent. It is an SSH-like endpoint that runs on the machine
+being debugged: start it, point an MCP client (Claude Code, claude.ai, any MCP
+client) at it, let the agent inspect and repair the PC, then shut it down.
+
+Compared to a plain SSH session it gives the agent **structured, discoverable
+tools** instead of a raw shell — e.g. `get_bugcheck_events` returns parsed
+blue-screen records, not console text you have to scrape.
+
+> Use once, then discard. Generate a one-time token, debug, Ctrl+C. Don't leave
+> it running on a public network.
+
+## Install (on the Windows PC)
+
+```powershell
+py -m pip install -e .            # or: pip install win-agent from a build
+```
+
+Requires Python 3.11+. On Windows the `pywin32` extra is pulled in
+automatically. For building a single `.exe` later, see *Roadmap* below.
+
+## Run
+
+```powershell
+py -m win_agent --host 0.0.0.0 --port 8765
+```
+
+At startup it prints the URL, a **one-time token**, the audit-log path, and a
+ready-to-paste `claude mcp add` command. Override the token with
+`--token ...` or `WIN_AGENT_TOKEN=...`.
+
+### Connect from Claude Code
+
+```bash
+claude mcp add --transport http win-agent http://<windows-ip>:8765/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+### Connect from claude.ai (web)
+
+Settings → Connectors → Add custom connector. URL `http://<windows-ip>:8765/mcp`,
+Authorization `Bearer <token>`. (For a home PC, expose the port over Tailscale /
+a tunnel rather than the open internet.)
+
+Then just ask the agent, e.g.:
+
+- *"Why has my PC been blue-screening this week?"* → it calls
+  `get_bugcheck_events`, correlates the codes/times, then `parse_minidump`.
+- *"It's sluggish after boot."* → `get_top_processes`, `get_disk_health`.
+- *"I can't reach github.com."* → `test_connectivity`, `check_dns`.
+- *"Restart the print spooler."* → `restart_service` (audited).
+
+## Tools
+
+**Read** (safe): `get_system_info`, `get_bugcheck_events`, `get_app_crashes`,
+`get_error_events`, `list_minidumps`, `parse_minidump`, `get_top_processes`,
+`get_disk_health`, `test_connectivity`, `check_dns`, `get_services`,
+`get_startup_items`.
+
+**Write** (audited, no approval gate by design): `restart_service`,
+`stop_service`, `start_service`, `set_service_startmode`, `flush_dns`,
+`clear_temp_files`, `kill_process`, `disable_startup_item`, `run_sfc`,
+`run_dism`.
+
+**Escape hatch**: `run_command(command, shell, timeout)` — run any
+PowerShell/cmd. Use it when no curated tool fits.
+
+## Safety model (intentionally light)
+
+- One-time bearer token gates `/mcp` (header **or** `?token=` for browsers).
+- **No per-action approval** — the server trusts its authenticated caller.
+- Every write + `run_command` is appended to `~/.win-agent/audit.jsonl`
+  (timestamp, tool, exact command, args, result).
+- `run_sfc` / `run_dism` / registry writes need elevation — run the server
+  elevated if you want those to succeed.
+
+## Develop & test
+
+On a non-Windows dev box, unit tests run with mocked PowerShell output:
+
+```bash
+python -m pip install -e ".[dev]"
+python -m pytest            # 23 tests, all pure-logic + server assembly
+```
+
+Smoke-test the server locally with canned data:
+
+```bash
+py -m win_agent --demo --host 127.0.0.1 --port 8765 --token demo
+# then in another shell: list tools / call get_system_info over MCP
+```
+
+Cross-platform tools (`get_top_processes`) return real data even in demo mode;
+PowerShell/CIM tools return the canned `DemoBackend` outputs.
+
+## How it fits together
+
+```
+win_agent/
+  powershell.py   run_command()/run_ps() — injectable backend (tests/demo)
+  server.py       FastMCP + pure-ASGI bearer-token middleware + uvicorn
+  audit.py        append-only JSONL audit log
+  tools/          one module per concern; each parse_* is a pure function
+    events.py     BugCheck / app-crash / error parsing
+    minidump_tool list + parse .dmp (faulting module)
+    ...
+```
+
+## Build a single Windows `.exe`
+
+PyInstaller can bundle the server into one `.exe` that runs without Python.
+**It must be built on Windows** (no cross-compile). On a Windows box:
+
+```powershell
+py -m pip install pyinstaller
+py -m pip install -e .
+pyinstaller --clean win-agent.spec
+dist\win-agent.exe --host 0.0.0.0 --port 8765
+```
+
+The spec (`win-agent.spec`) already `collect_all`s the dynamic-import-heavy
+deps (`mcp`, `starlette`, `uvicorn`, `sse_starlette`, …) and keeps `console=True`
+so the one-time token is still printed. Notes:
+
+- `sfc` / `dism` / HKLM registry writes need elevation — either run the exe as
+  Administrator, or uncomment `uac_admin=True` in the spec to always elevate.
+- One-file PyInstaller exes are sometimes flagged by SmartScreen/AV; signing
+  with a code-signing certificate silences that.
+
+## Roadmap (not yet built)
+
+- `sfc`/`dism` progress streaming.
+- Deeper minidump analysis (call-stack, WinDbg `!analyze` bridge).
+- stdio transport for local-only use (`--transport stdio`).
