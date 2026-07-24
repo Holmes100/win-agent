@@ -96,6 +96,24 @@ the server:
 > `sfc` / `dism` / registry writes need elevation — start the server (or `.exe`)
 > as Administrator for those tools to succeed.
 
+## Companion Claude Code skill (recommended)
+
+The tools are self-describing, but a **skill** turns a generic agent into an
+expert troubleshooter — it encodes the diagnostic playbooks
+(read-first → correlate → hypothesize → verify → explain-before-write) plus a
+bugcheck cheat-sheet.
+
+It ships in [`.claude/skills/windows-debug/`](.claude/skills/windows-debug) in this
+repo. Install it on the machine where your agent runs:
+
+```bash
+cp -r .claude/skills/windows-debug ~/.claude/skills/   # personal skill
+# then invoke with /windows-debug, or let it auto-trigger on Windows issues
+```
+
+Tip: once you know your server's tool prefix (e.g. `mcp__win-agent__*`), add it to
+the skill frontmatter `allowed-tools` to skip per-call permission prompts.
+
 ## Tools
 
 **Read** (safe): `get_system_info`, `get_bugcheck_events`, `get_app_crashes`,
