@@ -53,6 +53,49 @@ Then just ask the agent, e.g.:
 - *"I can't reach github.com."* → `test_connectivity`, `check_dns`.
 - *"Restart the print spooler."* → `restart_service` (audited).
 
+## Connectivity & security software (if the agent can't connect)
+
+The server listens on `0.0.0.0:8765`, but several things on a real Windows box
+can block an external agent from reaching it. If the connector times out, check
+in order:
+
+**1. Windows Firewall — open the port (run elevated):**
+
+```powershell
+New-NetFirewallRule -DisplayName "win-agent" -Direction Inbound -LocalPort 8765 -Protocol TCP -Action Allow
+```
+
+**2. Network profile.** If the adapter is on the **Public** profile, inbound is
+locked down harder. For a trusted LAN, switch to Private:
+
+```powershell
+Get-NetConnectionProfile                                         # see InterfaceAlias + NetworkCategory
+Set-NetConnectionProfile -InterfaceAlias WLAN -NetworkCategory Private
+```
+
+**3. Third-party security suites (common gotcha).** Products like 360 / 火绒 /
+电脑管家 ship their *own* firewall that blocks inbound **independently** of the
+Windows rule above, and can even kill SSH sessions or drop loopback/tunnel
+traffic. If the port rule looks right but you still time out, add `win-agent.exe`
+(and port 8765) to that product's allowlist, or temporarily exit it to confirm
+it's the cause.
+
+**4. Unsigned-exe warnings.** SmartScreen / AV may flag the unsigned PyInstaller
+exe — allow it, or sign it (see *Build* below).
+
+**Prefer not to expose a port? Tunnel instead** — only the agent needs to reach
+the server:
+
+- **SSH local forward** (OpenSSH is already on the box), run on the agent host:
+  `ssh -N -L 8765:127.0.0.1:8765 <user>@<windows-ip>`, then point the agent at
+  `http://127.0.0.1:8765/mcp`. (If a security suite breaks even this, allowlist
+  sshd / loopback there too.)
+- **Tailscale** on both ends → point the agent at the Windows box's Tailscale IP.
+  Encrypted; no router port-forward needed.
+
+> `sfc` / `dism` / registry writes need elevation — start the server (or `.exe`)
+> as Administrator for those tools to succeed.
+
 ## Tools
 
 **Read** (safe): `get_system_info`, `get_bugcheck_events`, `get_app_crashes`,
