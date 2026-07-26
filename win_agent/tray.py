@@ -36,31 +36,70 @@ def _icon_image():
 
 
 def _copy_to_clipboard(text: str) -> None:
-    """Copy text to the Windows clipboard via ctypes (no extra deps)."""
+    """Copy text to the Windows clipboard: ctypes first (fast), PowerShell fallback."""
+    if _copy_ctypes(text):
+        return
     try:
-        import ctypes
-        from ctypes import wintypes
-
-        CF_UNICODETEXT = 13
-        GMEM_MOVEABLE = 0x0002
-        k32 = ctypes.windll.kernel32
-        u32 = ctypes.windll.user32
-        k32.GlobalAlloc.restype = wintypes.HGLOBAL
-        k32.GlobalLock.restype = ctypes.c_void_p
-        data = (text + "\0").encode("utf-16-le")
-        h = k32.GlobalAlloc(GMEM_MOVEABLE, len(data))
-        if not h:
-            return
-        p = k32.GlobalLock(h)
-        if p:
-            ctypes.memmove(p, data, len(data))
-            k32.GlobalUnlock(h)
-            if u32.OpenClipboard(0):
-                u32.EmptyClipboard()
-                u32.SetClipboardData(CF_UNICODETEXT, h)
-                u32.CloseClipboard()
+        import subprocess
+        subprocess.run(
+            ["powershell.exe", "-NoProfile", "-Command",
+             "[Console]::In.ReadToEnd() | Set-Clipboard"],
+            input=text, text=True, timeout=5, check=False,
+        )
     except Exception:
         pass
+
+
+def _copy_ctypes(text: str) -> bool:
+    """Robust ctypes clipboard write. Returns True on success.
+
+    The handle-returning functions MUST have c_void_p restype/argtypes — with
+    ctypes' default c_int, 64-bit handles get truncated and the copy silently
+    fails (GlobalLock returns 0).
+    """
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        u = ctypes.windll.user32
+        CF_UNICODETEXT = 13
+        GMEM_MOVEABLE = 0x0002
+
+        k.GlobalAlloc.restype = ctypes.c_void_p
+        k.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+        k.GlobalLock.restype = ctypes.c_void_p
+        k.GlobalLock.argtypes = [ctypes.c_void_p]
+        k.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        k.GlobalFree.restype = ctypes.c_void_p
+        k.GlobalFree.argtypes = [ctypes.c_void_p]
+        u.OpenClipboard.restype = ctypes.c_int
+        u.OpenClipboard.argtypes = [ctypes.c_void_p]
+        u.EmptyClipboard.restype = ctypes.c_int
+        u.SetClipboardData.restype = ctypes.c_void_p
+        u.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+        u.CloseClipboard.restype = ctypes.c_int
+
+        data = (text + "\0").encode("utf-16-le")
+        h = k.GlobalAlloc(GMEM_MOVEABLE, len(data))
+        if not h:
+            return False
+        p = k.GlobalLock(h)
+        if not p:
+            k.GlobalFree(h)
+            return False
+        ctypes.memmove(p, data, len(data))
+        k.GlobalUnlock(h)
+        if not u.OpenClipboard(0):
+            k.GlobalFree(h)
+            return False
+        u.EmptyClipboard()
+        ok = u.SetClipboardData(CF_UNICODETEXT, h)  # system owns h on success
+        u.CloseClipboard()
+        if not ok:
+            k.GlobalFree(h)
+            return False
+        return True
+    except Exception:
+        return False
 
 
 def build_icon(host: str, port: int, token: str, audit_path: str,
