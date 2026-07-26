@@ -15,12 +15,23 @@ blue-screen records, not console text you have to scrape.
 
 ## Install (on the Windows PC)
 
+**Easiest — download the prebuilt `.exe`** (no Python needed):
+
+Grab `win-agent.exe` from the latest [GitHub Release](https://github.com/Holmes100/win-agent/releases/latest),
+unblock it (right-click → Properties → **Unblock**), and double-click — it runs
+as a tray icon (see *Run*).
+
+**From source** (Python 3.11+):
+
 ```powershell
-py -m pip install -e .            # or: pip install win-agent from a build
+git clone https://github.com/Holmes100/win-agent
+cd win-agent
+py -m pip install -e .
+py -m win_agent --host 0.0.0.0 --port 8765
 ```
 
-Requires Python 3.11+. On Windows the `pywin32` extra is pulled in
-automatically. For building a single `.exe` later, see *Roadmap* below.
+On Windows the `pywin32` / `pystray` / `pillow` deps are pulled in automatically.
+To build the `.exe` yourself, see *Build* below.
 
 ## Run
 
@@ -67,7 +78,9 @@ Then just ask the agent, e.g.:
 
 The server listens on `0.0.0.0:8765`, but several things on a real Windows box
 can block an external agent from reaching it. If the connector times out, check
-in order:
+in order. (The server itself accepts LAN/remote clients by default — its
+DNS-rebinding host check is disabled and the **one-time token is the only access
+gate**, so nothing extra is needed server-side for a remote agent to connect.)
 
 **1. Windows Firewall — open the port (run elevated):**
 
