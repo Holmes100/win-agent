@@ -72,11 +72,23 @@ def _pid_alive(pid) -> bool:
 def print_runtime_info() -> None:
     r = read_runtime()
     if not r:
-        print(f"No win-agent runtime state found at {RUNTIME_PATH}.")
-        print("(Is the server running? Start it with: win-agent --host 0.0.0.0 --port 8765)")
-        return
-    alive = _pid_alive(r.get("pid"))
-    print("win-agent runtime state" + ("" if alive else "  [process NOT running — stale state]"))
-    for key in ("pid", "url", "token", "host", "port", "started_at", "log_path", "tray"):
-        if key in r:
-            print(f"  {key}: {r[key]}")
+        text = (f"No win-agent runtime state found at {RUNTIME_PATH}.\n"
+                "(Is the server running? Start it with: win-agent --host 0.0.0.0 --port 8765)")
+    else:
+        alive = _pid_alive(r.get("pid"))
+        lines = ["win-agent runtime state" + ("" if alive else "  [process NOT running — stale state]")]
+        for key in ("pid", "url", "token", "host", "port", "started_at", "log_path", "tray"):
+            if key in r:
+                lines.append(f"  {key}: {r[key]}")
+        text = "\n".join(lines)
+
+    # Windowed .exe has no console (sys.stdout is None) — show a MessageBox there;
+    # otherwise print to the terminal (python -m / console build).
+    if sys.platform == "win32" and sys.stdout is None:
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, text, "win-agent info", 0x40)
+            return
+        except Exception:
+            pass
+    print(text)
