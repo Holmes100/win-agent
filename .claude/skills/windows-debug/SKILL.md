@@ -1,7 +1,7 @@
 ---
 name: windows-debug
-description: Diagnose and fix problems on a Windows PC through the connected win-agent MCP server — read event logs, blue screens, app crashes, processes, disk health, network, services, and updates; run PowerShell. Use when the user reports a Windows issue (crashes/BSOD, slowness, boot problems, network, a service not starting, Windows Update failing) and the win-agent MCP server is connected.
-when_to_use: When the user asks to troubleshoot, diagnose, or fix a Windows machine, or mentions blue screen / BSOD / crash / freeze / slow / laggy / boot / startup / network down / can't connect / DNS / service won't start / Windows Update failing — and a win-agent MCP server (tools like get_system_info, get_bugcheck_events) is connected.
+description: Diagnose and fix problems on a Windows PC through the connected win-agent MCP server — read event logs, blue screens, app crashes, processes, disk health, network, services, and updates; free up disk space; run PowerShell. Use when the user reports a Windows issue (crashes/BSOD, slowness, boot problems, network, a service not starting, Windows Update failing, low disk space / cleanup) and the win-agent MCP server is connected.
+when_to_use: When the user asks to troubleshoot, diagnose, or fix a Windows machine, or mentions blue screen / BSOD / crash / freeze / slow / laggy / boot / startup / network down / can't connect / DNS / service won't start / Windows Update failing / disk full / low disk space / 清理磁盘 / C盘满了 / 磁盘空间不足 — and a win-agent MCP server (tools like get_system_info, get_bugcheck_events) is connected.
 ---
 
 # Windows debugging via win-agent
@@ -74,6 +74,24 @@ Act on the biggest hog; `restart_service` / `kill_process` for a stuck process.
 Suspect system-file corruption → `run_sfc` then `run_dism` (server must be
 **elevated**; both are slow).
 
+### Freeing up disk space
+1. `get_disk_health` → see `FreeGB` per volume; note which drive is low.
+2. **Find the real local hogs** with `run_command` — but mind the OneDrive
+   gotcha below; size only files that are physically local:
+   ```powershell
+   Get-ChildItem C:\ -Recurse -Force -File -EA SilentlyContinue |
+     Where-Object { ($_.Attributes -band 0x1000) -eq 0 } |  # NOT a cloud placeholder
+     Sort-Object Length -Descending | Select-Object -First 20 |
+     ForEach-Object { [math]::Round($_.Length/1GB,2).ToString()+' GB  '+$_.FullName }
+   ```
+   Also check top folders: replace the inner loop with a per-folder `Measure-Object Length -Sum`.
+3. Safe to clean directly: `clear_temp_files`; Delivery Optimization cache
+   (`...\DeliveryOptimization\Cache\*`); hibernation (`powercfg /h off`, frees
+   `hiberfil.sys`); Windows Update download cache (`SoftwareDistribution\Download`).
+4. **Never auto-delete user data.** List the big files, say what each is, and
+   **confirm with the user before deleting**. Prefer **moving** large files to
+   another drive (`robocopy <src> <dst> /MOV /R:1 /W:1`) over deleting them.
+
 ### "Something's off" (triage)
 `get_system_info` → `get_error_events` (last 24–48h) → read the top errors and
 branch into one of the playbooks above.
@@ -89,6 +107,16 @@ branch into one of the playbooks above.
 
 ## Limits & gotchas
 - `parse_minidump`, `run_sfc`, `run_dism`, and HKLM writes need the server running **elevated** (admin).
+- To see other users' profiles, system files, or shadow copies, the instance must
+  also be **elevated** — a normal-user instance is blind to them and will
+  undercount disk usage and miss other users' big files.
+- **OneDrive Files On-Demand placeholders** report their full logical size to
+  `Get-ChildItem` but occupy ~0 local bytes, and **copying/moving them downloads
+  them from the cloud**. To measure *real* local usage, filter out offline files:
+  `Where-Object { ($_.Attributes -band 0x1000) -eq 0 }`. Never "move" OneDrive
+  placeholders to free space — it does the opposite (downloads gigabytes).
+- For destructive actions (deleting files, uninstalling), **state what you'll
+  remove and confirm with the user first** — there is no approval gate.
 - Event tools take `since_hours` / `top` / `levels` — scope them; never dump whole logs.
 - `run_command` output is truncated; for big data pipe through `ConvertTo-Json` or `Select -First N`.
 - Decode bugcheck codes: [references/bugcheck-codes.md](references/bugcheck-codes.md).
