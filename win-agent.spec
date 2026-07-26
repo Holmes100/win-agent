@@ -18,7 +18,8 @@ datas, binaries, hiddenimports = [], [], []
 # These pull in a lot of dynamically-imported code, so collect them wholesale.
 for pkg in ["mcp", "starlette", "sse_starlette", "uvicorn", "uvicorn.logging",
             "python_multipart", "pydantic", "pydantic_core", "httpx_sse", "anyio",
-            "httpx", "httpcore", "h11", "sniffio", "certifi", "idna"]:
+            "httpx", "httpcore", "h11", "sniffio", "certifi", "idna",
+            "pystray", "PIL"]:
     try:
         d, b, h = collect_all(pkg)
         datas += d
@@ -49,7 +50,8 @@ exe = EXE(
     a.datas,
     [],
     name="win-agent",
-    console=True,          # MUST stay console: we print the token to stdout
+    console=False,         # windowed: no console window; tray icon is the UI,
+                           # stdout/stderr are redirected to win-agent.stdout.log
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

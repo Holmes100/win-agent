@@ -17,6 +17,8 @@ dependencies = [
     "psutil",
     "minidump",
     "pywin32 ; sys_platform == 'win32'",
+    "pystray ; sys_platform == 'win32'",
+    "pillow ; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

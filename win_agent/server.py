@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import sys
 from typing import Any
 
 from .audit import AuditLog
@@ -114,25 +115,69 @@ def build_app(token: str | None, audit: AuditLog, host: str, port: int) -> tuple
     return app, token
 
 
-def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
-          log_path: str | None = None) -> None:
-    import os
+def _safe_print(*args, **kwargs) -> None:
+    try:
+        print(*args, **kwargs)
+    except Exception:
+        pass
 
+
+def _print_banner(host: str, port: int, token: str, log_path: str) -> None:
+    _safe_print("=" * 64)
+    _safe_print("  win-agent MCP server")
+    _safe_print(f"  URL:   http://{host}:{port}/mcp")
+    _safe_print(f"  Token: {token}")
+    _safe_print(f"  Audit: {log_path}")
+    _safe_print("-" * 64)
+    _safe_print('  Claude Code:  claude mcp add --transport http win-agent '
+                f'http://{host}:{port}/mcp --header "Authorization: Bearer {token}"')
+    _safe_print("  Stop via the tray icon (or Ctrl+C). Use once, then discard.")
+    _safe_print("=" * 64)
+
+
+def make_uvicorn_server(app, host: str, port: int):
+    """Build a stoppable uvicorn Server (set .should_exit = True to stop)."""
     import uvicorn
+
+    return uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="info"))
+
+
+def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
+          log_path: str | None = None, want_tray: bool = False) -> None:
+    import os
+    import threading
+    import time
 
     log_path = log_path or os.path.join(os.path.expanduser("~"), ".win-agent", "audit.jsonl")
     audit = AuditLog(log_path)
     app, token = build_app(token, audit, host, port)
+    _print_banner(host, port, token, log_path)
 
-    print("=" * 64)
-    print(f"  win-agent MCP server")
-    print(f"  URL:   http://{host}:{port}/mcp")
-    print(f"  Token: {token}")
-    print(f"  Audit: {log_path}")
-    print("-" * 64)
-    print('  Claude Code:  claude mcp add --transport http win-agent '
-          f'http://{host}:{port}/mcp --header "Authorization: Bearer {token}"')
-    print("  Stop with Ctrl+C. Use once, then discard.")
-    print("=" * 64)
+    server = make_uvicorn_server(app, host, port)
 
-    uvicorn.run(app, host=host, port=port, log_level="info")
+    def stop() -> None:
+        server.should_exit = True
+
+    use_tray = bool(want_tray) and sys.platform == "win32"
+    if use_tray:
+        try:
+            from . import tray
+            if not tray.has_deps():
+                use_tray = False
+        except Exception:
+            use_tray = False
+
+    if use_tray:
+        # uvicorn on a worker thread; tray icon owns the main thread.
+        threading.Thread(target=server.run, daemon=True).start()
+        try:
+            tray.run(host, port, token, log_path, stop)
+            return  # user stopped via the tray icon
+        except Exception as e:
+            _safe_print(f"[tray unavailable ({e}); serving headless until killed]")
+            while not server.should_exit:
+                time.sleep(0.5)
+            return
+
+    # headless: blocks the main thread
+    server.run()

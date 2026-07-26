@@ -1,4 +1,4 @@
-"""Entry point: ``python -m win_agent`` (or the ``win-agent`` console script)."""
+"""Entry point: ``python -m win_agent`` (or the ``win-agent`` console script / .exe)."""
 
 from __future__ import annotations
 
@@ -16,12 +16,24 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--host", default="0.0.0.0", help="bind host (default 0.0.0.0)")
     parser.add_argument("--port", type=int, default=8765, help="bind port (default 8765)")
     parser.add_argument("--token", default=os.environ.get("WIN_AGENT_TOKEN", ""),
-                        help="auth token (default: random, printed at startup)")
+                        help="auth token (default: random, printed/shown at startup)")
     parser.add_argument("--log", default=os.path.join(os.path.expanduser("~"), ".win-agent", "audit.jsonl"),
                         help="audit log path")
     parser.add_argument("--demo", action="store_true",
-                        help="use canned fake outputs (for dev/smoke-testing on non-Windows)")
+                        help="canned fake outputs (for dev/smoke-testing on non-Windows)")
+    parser.add_argument("--no-tray", action="store_true",
+                        help="don't show the system-tray icon (Windows); run headless")
     args = parser.parse_args(argv)
+
+    # A frozen, windowed (.exe with console=False) build has no stdout. Redirect
+    # to a log file so banner/uvicorn output is captured instead of crashing print().
+    if sys.stdout is None:
+        logdir = (os.path.dirname(os.path.abspath(args.log))
+                  or os.path.join(os.path.expanduser("~"), ".win-agent"))
+        os.makedirs(logdir, exist_ok=True)
+        f = open(os.path.join(logdir, "win-agent.stdout.log"), "a", buffering=1)
+        sys.stdout = f
+        sys.stderr = f
 
     if args.demo:
         from .powershell import DemoBackend, set_backend
@@ -34,7 +46,9 @@ def main(argv: list[str] | None = None) -> None:
               file=sys.stderr)
 
     from .server import serve
-    serve(host=args.host, port=args.port, token=args.token or None, log_path=args.log)
+    want_tray = (not args.no_tray) and (not args.demo)
+    serve(host=args.host, port=args.port, token=args.token or None,
+          log_path=args.log, want_tray=want_tray)
 
 
 if __name__ == "__main__":

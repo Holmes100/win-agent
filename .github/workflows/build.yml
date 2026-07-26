@@ -40,11 +40,11 @@ jobs:
         run: |
           # Boot the packaged server in demo mode and wait for /health to go 200.
           # This exercises the full frozen import chain (mcp/uvicorn/starlette/tools).
-          # Capture the exe's stdout/stderr so a startup crash is diagnosable.
+          # The windowed exe redirects its own stdout to win-agent.stdout.log next to --log.
           $out = "$env:RUNNER_TEMP\wa.out"
           $err = "$env:RUNNER_TEMP\wa.err"
           $p = Start-Process -FilePath "dist\win-agent.exe" `
-              -ArgumentList "--demo","--host","127.0.0.1","--port","8765","--token","citest" `
+              -ArgumentList "--demo","--host","127.0.0.1","--port","8765","--token","citest","--log","$env:RUNNER_TEMP\wa-audit.jsonl" `
               -PassThru -WindowStyle Hidden `
               -RedirectStandardOutput $out -RedirectStandardError $err
           $ok = $false
@@ -58,8 +58,9 @@ jobs:
           }
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           if (-not $ok) {
-            Write-Host "===== exe stdout ====="; Get-Content $out -ErrorAction SilentlyContinue
-            Write-Host "===== exe stderr ====="; Get-Content $err -ErrorAction SilentlyContinue
+            Write-Host "===== exe stdout (redirect file) ====="; Get-Content $out -ErrorAction SilentlyContinue
+            Write-Host "===== exe stderr (redirect file) ====="; Get-Content $err -ErrorAction SilentlyContinue
+            Write-Host "===== win-agent.stdout.log ====="; Get-Content "$env:RUNNER_TEMP\win-agent.stdout.log" -ErrorAction SilentlyContinue
             Write-Host "===== exit code ====="; $p.ExitCode
             throw "frozen exe did not become healthy on :8765"
           }

@@ -32,6 +32,11 @@ At startup it prints the URL, a **one-time token**, the audit-log path, and a
 ready-to-paste `claude mcp add` command. Override the token with
 `--token ...` or `WIN_AGENT_TOKEN=...`.
 
+**Packaged `.exe` (Windows):** runs as a taskbar **tray icon** — no console
+window. Right-click the icon to copy the connect command / token, open the info
+page, view the audit log, or stop the server. `--no-tray` runs headless (no
+icon); console output then goes to `win-agent.stdout.log` beside the audit log.
+
 ### Connect from Claude Code
 
 ```bash
@@ -183,8 +188,9 @@ dist\win-agent.exe --host 0.0.0.0 --port 8765
 ```
 
 The spec (`win-agent.spec`) already `collect_all`s the dynamic-import-heavy
-deps (`mcp`, `starlette`, `uvicorn`, `sse_starlette`, …) and keeps `console=True`
-so the one-time token is still printed. Notes:
+deps (`mcp`, `starlette`, `uvicorn`, `sse_starlette`, …), bundles the tray
+deps (`pystray`, `PIL`), and builds a **windowed** exe (`console=False`) so the
+tray icon is the UI and no console pops up. Notes:
 
 - `sfc` / `dism` / HKLM registry writes need elevation — either run the exe as
   Administrator, or uncomment `uac_admin=True` in the spec to always elevate.
