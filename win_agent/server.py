@@ -132,8 +132,16 @@ def build_app(token: str | None, audit: AuditLog, host: str, port: int,
               display_host: str | None = None) -> tuple[Any, str]:
     """Build the FastMCP app + auth wrapper. Returns (asgi_app, token)."""
     from mcp.server.fastmcp import FastMCP
+    from mcp.server.transport_security import TransportSecuritySettings
 
-    mcp = FastMCP("win-agent")
+    # This is a REMOTE debugging server: access is gated by the one-time token,
+    # so disable the SDK's DNS-rebinding Host check. Left on, it defaults to
+    # localhost-only and returns 421 "Invalid Host header" to any LAN/remote
+    # client — defeating the whole point of the tool.
+    mcp = FastMCP(
+        "win-agent",
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
     register_all(mcp, audit)
     token = token or _new_token()
     app = RootApp(get_mcp_app(mcp), token, host, port, display_host)
