@@ -53,10 +53,11 @@ def _port_in_use(port: int) -> bool:
         return False
 
 
-def _notify_already_running(msg: str) -> None:
-    """Surface the 'already running' message. MessageBox on Windows (no console
-    in the windowed exe), plain print elsewhere."""
-    if sys.platform == "win32":
+def _notify_already_running(msg: str, want_tray: bool) -> None:
+    """Surface the 'already running' message. MessageBox only in tray/interactive
+    mode — in headless (SSH/--no-tray) sessions a modal dialog can block forever
+    with no desktop, so just print there."""
+    if want_tray and sys.platform == "win32":
         try:
             import ctypes
             ctypes.windll.user32.MessageBoxW(0, msg, "win-agent already running", 0x40)
@@ -217,7 +218,7 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
                f"Check the system tray icon, or run 'win-agent info' to see its URL/token.\n"
                f"Stop the other instance before starting a new one, or use --port.")
         _safe_print("ERROR: " + msg.replace("\n\n", " "))
-        _notify_already_running(msg)
+        _notify_already_running(msg, bool(want_tray))
         return
 
     audit = AuditLog(log_path)
