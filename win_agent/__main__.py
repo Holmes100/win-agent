@@ -8,6 +8,14 @@ import sys
 
 
 def main(argv: list[str] | None = None) -> None:
+    raw = argv if argv is not None else sys.argv[1:]
+
+    # Subcommand: `win-agent info` — recover the running instance's URL/token.
+    if raw and raw[0] == "info":
+        from .runtime import print_runtime_info
+        print_runtime_info()
+        return
+
     parser = argparse.ArgumentParser(
         prog="win-agent",
         description="Remote MCP tool server for debugging a Windows PC. "
@@ -23,7 +31,7 @@ def main(argv: list[str] | None = None) -> None:
                         help="canned fake outputs (for dev/smoke-testing on non-Windows)")
     parser.add_argument("--no-tray", action="store_true",
                         help="don't show the system-tray icon (Windows); run headless")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw)
 
     # A frozen, windowed (.exe with console=False) build has no stdout. Redirect
     # to a log file so banner/uvicorn output is captured instead of crashing print().

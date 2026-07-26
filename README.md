@@ -37,6 +37,11 @@ window. Right-click the icon to copy the connect command / token, open the info
 page, view the audit log, or stop the server. `--no-tray` runs headless (no
 icon); console output then goes to `win-agent.stdout.log` beside the audit log.
 
+A second launch on the same port **won't start a doomed duplicate** — it detects
+the running instance and tells you (system-tray message on Windows) instead of
+failing on bind. `win-agent info` prints the running instance's URL/token/pid —
+useful for headless/SSH runs with no tray.
+
 ### Connect from Claude Code
 
 ```bash

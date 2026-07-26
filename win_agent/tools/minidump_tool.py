@@ -32,10 +32,10 @@ async def list_minidumps() -> dict[str, Any]:
 $ErrorActionPreference='SilentlyContinue'
 $items = @()
 Get-ChildItem 'C:\Windows\Minidump\*.dmp' -ErrorAction SilentlyContinue | ForEach-Object {
-  $items += [PSCustomObject]@{Path=$_.FullName; SizeKB=[Math]::Round($_.Length/1KB); LastWrite=$_.LastWriteTime}
+  $items += [PSCustomObject]@{Path=$_.FullName; SizeKB=[Math]::Round($_.Length/1KB); LastWrite=$_.LastWriteTime.ToString('yyyy-MM-ddTHH:mm:sszzz')}
 }
 $mem = Get-Item 'C:\Windows\MEMORY.DMP' -ErrorAction SilentlyContinue
-if ($mem) { $items += [PSCustomObject]@{Path=$mem.FullName; SizeKB=[Math]::Round($mem.Length/1KB); LastWrite=$mem.LastWriteTime} }
+if ($mem) { $items += [PSCustomObject]@{Path=$mem.FullName; SizeKB=[Math]::Round($mem.Length/1KB); LastWrite=$mem.LastWriteTime.ToString('yyyy-MM-ddTHH:mm:sszzz')} }
 if ($items) { $items | ConvertTo-Json -Compress -Depth 2 } else { '[]' }
 """
     r = await run_ps(script)

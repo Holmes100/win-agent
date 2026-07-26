@@ -88,7 +88,7 @@ async def get_bugcheck_events(since_hours: int = 168, top: int = 20) -> dict[str
 $ErrorActionPreference='SilentlyContinue'
 $ev = Get-WinEvent -FilterHashtable @{{LogName='System'; Id=1001; ProviderName='Microsoft-Windows-WER-SystemErrorReporting'}} -MaxEvents 200 |
   Where-Object {{ $_.TimeCreated -gt (Get-Date).AddHours(-{int(since_hours)}) }} |
-  Select-Object -First {int(top)} TimeCreated, @{{n='Message';e={{$_.Message}}}}
+  Select-Object -First {int(top)} @{{n='TimeCreated';e={{$_.TimeCreated.ToString('yyyy-MM-ddTHH:mm:sszzz')}}}}, @{{n='Message';e={{$_.Message}}}}
 if ($ev) {{ $ev | ConvertTo-Json -Compress -Depth 3 }} else {{ '[]' }}
 """
     r = await run_ps(script)
@@ -107,7 +107,7 @@ async def get_app_crashes(since_hours: int = 168, top: int = 20) -> dict[str, An
 $ErrorActionPreference='SilentlyContinue'
 $ev = Get-WinEvent -FilterHashtable @{{LogName='Application'; Id=1000; ProviderName='Application Error'}} -MaxEvents 200 |
   Where-Object {{ $_.TimeCreated -gt (Get-Date).AddHours(-{int(since_hours)}) }} |
-  Select-Object -First {int(top)} TimeCreated, @{{n='Message';e={{$_.Message}}}}
+  Select-Object -First {int(top)} @{{n='TimeCreated';e={{$_.TimeCreated.ToString('yyyy-MM-ddTHH:mm:sszzz')}}}}, @{{n='Message';e={{$_.Message}}}}
 if ($ev) {{ $ev | ConvertTo-Json -Compress -Depth 3 }} else {{ '[]' }}
 """
     r = await run_ps(script)
@@ -130,7 +130,7 @@ async def get_error_events(since_hours: int = 24, top: int = 50,
     script = f"""
 $ErrorActionPreference='SilentlyContinue'
 $ev = Get-WinEvent -FilterHashtable @{{LogName='System','Application'; Level={level_filter}; StartTime=(Get-Date).AddHours(-{int(since_hours)})}} |
-  Select-Object -First {int(top)} TimeCreated, Id, ProviderName, LevelDisplayName, LogName, @{{n='Message';e={{$m=$_.Message -replace '\\r?\\n',' '; if($m.Length -gt 500){{$m.Substring(0,500)}}else{{$m}}}}}}
+  Select-Object -First {int(top)} @{{n='TimeCreated';e={{$_.TimeCreated.ToString('yyyy-MM-ddTHH:mm:sszzz')}}}}, Id, ProviderName, LevelDisplayName, LogName, @{{n='Message';e={{$m=$_.Message -replace '\\r?\\n',' '; if($m.Length -gt 500){{$m.Substring(0,500)}}else{{$m}}}}}}
 if ($ev) {{ $ev | ConvertTo-Json -Compress -Depth 3 }} else {{ '[]' }}
 """
     r = await run_ps(script)

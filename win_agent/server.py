@@ -40,6 +40,32 @@ def _display_host(host: str) -> str:
         return "127.0.0.1"
 
 
+def _port_in_use(port: int) -> bool:
+    """True if something is already listening on 127.0.0.1:port (e.g. our own instance)."""
+    import socket
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(1.0)
+        s.connect(("127.0.0.1", int(port)))
+        s.close()
+        return True
+    except OSError:
+        return False
+
+
+def _notify_already_running(msg: str) -> None:
+    """Surface the 'already running' message. MessageBox on Windows (no console
+    in the windowed exe), plain print elsewhere."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, msg, "win-agent already running", 0x40)
+            return
+        except Exception:
+            pass
+    _safe_print(msg)
+
+
 def get_mcp_app(mcp) -> Any:
     """Return the ASGI app for the current MCP SDK version (streamable-http)."""
     if hasattr(mcp, "streamable_http_app"):
@@ -165,6 +191,7 @@ def _print_banner(host: str, port: int, token: str, log_path: str) -> None:
     _safe_print('  Claude Code:  claude mcp add --transport http win-agent '
                 f'http://{host}:{port}/mcp --header "Authorization: Bearer {token}"')
     _safe_print("  Stop via the tray icon (or Ctrl+C). Use once, then discard.")
+    _safe_print("  Recover this URL/token later with: win-agent info")
     _safe_print("=" * 64)
 
 
@@ -182,10 +209,33 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
     import time
 
     log_path = log_path or os.path.join(os.path.expanduser("~"), ".win-agent", "audit.jsonl")
+
+    # Refuse to start a second instance on the same port — tell the user where
+    # the running one is instead of silently failing on bind.
+    if _port_in_use(port):
+        msg = (f"win-agent is already running on port {port} (or the port is in use).\n\n"
+               f"Check the system tray icon, or run 'win-agent info' to see its URL/token.\n"
+               f"Stop the other instance before starting a new one, or use --port.")
+        _safe_print("ERROR: " + msg.replace("\n\n", " "))
+        _notify_already_running(msg)
+        return
+
     audit = AuditLog(log_path)
     display_host = _display_host(host)
     app, token = build_app(token, audit, host, port, display_host)
     _print_banner(display_host, port, token, log_path)
+
+    # Persist runtime state so a headless instance can be identified later
+    # via 'win-agent info' (recover URL/token without the tray or console).
+    try:
+        from . import runtime
+        runtime.write_runtime(
+            pid=os.getpid(), host=display_host, port=port,
+            url=f"http://{display_host}:{port}/mcp", token=token,
+            log_path=log_path, tray=bool(want_tray) and sys.platform == "win32",
+        )
+    except Exception:
+        pass
 
     server = make_uvicorn_server(app, host, port)
 
