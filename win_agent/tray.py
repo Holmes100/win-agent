@@ -113,7 +113,7 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
 
     def _open_info(icon, item):
         try:
-            webbrowser.open(f"http://{host}:{port}/")
+            webbrowser.open(f"http://127.0.0.1:{port}/")
         except Exception:
             pass
 

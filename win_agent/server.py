@@ -20,6 +20,26 @@ def _new_token() -> str:
     return secrets.token_urlsafe(24)
 
 
+def _display_host(host: str) -> str:
+    """A browsable/shareable host: the machine's LAN IP when binding to 0.0.0.0.
+
+    ``0.0.0.0`` is a bind wildcard, not an address a browser or a peer can open
+    (browsers reject it with ERR_ADDRESS_INVALID), so for display/copy we resolve
+    the actual local IPv4.
+    """
+    if host not in ("0.0.0.0", "::", ""):
+        return host
+    import socket
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))  # no packets; just selects the LAN interface
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
+
+
 def get_mcp_app(mcp) -> Any:
     """Return the ASGI app for the current MCP SDK version (streamable-http)."""
     if hasattr(mcp, "streamable_http_app"):
@@ -71,11 +91,15 @@ class TokenAuth:
 class RootApp:
     """Serves a small info page at / and health at /health; everything else to MCP+auth."""
 
-    def __init__(self, mcp_app: Any, token: str, host: str, port: int) -> None:
+    def __init__(self, mcp_app: Any, token: str, host: str, port: int,
+                 display_host: str | None = None) -> None:
         self.authed = TokenAuth(mcp_app, token)
         self.token = token
         self.host = host
         self.port = port
+        # Address shown on the info page / copied into connect commands (LAN IP,
+        # not the 0.0.0.0 bind wildcard).
+        self.display_host = display_host or _display_host(host)
 
     async def __call__(self, scope: dict, receive, send) -> None:
         if scope.get("type") == "http":
@@ -90,7 +114,7 @@ class RootApp:
         await self.authed(scope, receive, send)
 
     def _info_html(self) -> str:
-        url = f"http://{self.host}:{self.port}/mcp"
+        url = f"http://{self.display_host}:{self.port}/mcp"
         return f"""<!doctype html><html><body style="font-family:sans-serif;max-width:42rem;margin:2rem auto">
 <h2>win-agent MCP server</h2>
 <p>Structured Windows-debugging tools over MCP. Protected by a one-time token.</p>
@@ -104,14 +128,15 @@ class RootApp:
 </body></html>"""
 
 
-def build_app(token: str | None, audit: AuditLog, host: str, port: int) -> tuple[Any, str]:
+def build_app(token: str | None, audit: AuditLog, host: str, port: int,
+              display_host: str | None = None) -> tuple[Any, str]:
     """Build the FastMCP app + auth wrapper. Returns (asgi_app, token)."""
     from mcp.server.fastmcp import FastMCP
 
     mcp = FastMCP("win-agent")
     register_all(mcp, audit)
     token = token or _new_token()
-    app = RootApp(get_mcp_app(mcp), token, host, port)
+    app = RootApp(get_mcp_app(mcp), token, host, port, display_host)
     return app, token
 
 
@@ -150,8 +175,9 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
 
     log_path = log_path or os.path.join(os.path.expanduser("~"), ".win-agent", "audit.jsonl")
     audit = AuditLog(log_path)
-    app, token = build_app(token, audit, host, port)
-    _print_banner(host, port, token, log_path)
+    display_host = _display_host(host)
+    app, token = build_app(token, audit, host, port, display_host)
+    _print_banner(display_host, port, token, log_path)
 
     server = make_uvicorn_server(app, host, port)
 
@@ -171,7 +197,7 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
         # uvicorn on a worker thread; tray icon owns the main thread.
         threading.Thread(target=server.run, daemon=True).start()
         try:
-            tray.run(host, port, token, log_path, stop)
+            tray.run(display_host, port, token, log_path, stop)
             return  # user stopped via the tray icon
         except Exception as e:
             _safe_print(f"[tray unavailable ({e}); serving headless until killed]")
