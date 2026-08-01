@@ -33,8 +33,10 @@ def main(argv: list[str] | None = None) -> None:
                         help="don't show the system-tray icon (Windows); run headless")
     args = parser.parse_args(raw)
 
-    # A frozen, windowed (.exe with console=False) build has no stdout. Redirect
-    # to a log file so banner/uvicorn output is captured instead of crashing print().
+    # A frozen, windowed (.exe with console=False) build has no stdout. Detect that
+    # *before* redirecting (a windowed launch gets a status popup), then redirect to a
+    # log file so banner/uvicorn output is captured instead of crashing print().
+    windowed = sys.platform == "win32" and sys.stdout is None
     if sys.stdout is None:
         logdir = (os.path.dirname(os.path.abspath(args.log))
                   or os.path.join(os.path.expanduser("~"), ".win-agent"))
@@ -56,7 +58,7 @@ def main(argv: list[str] | None = None) -> None:
     from .server import serve
     want_tray = (not args.no_tray) and (not args.demo)
     serve(host=args.host, port=args.port, token=args.token or None,
-          log_path=args.log, want_tray=want_tray)
+          log_path=args.log, want_tray=want_tray, windowed=windowed)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import secrets
 import sys
-from typing import Any
+from typing import Any, Callable
 
 from .audit import AuditLog
 from .tools import register_all
@@ -54,17 +54,177 @@ def _port_in_use(port: int) -> bool:
 
 
 def _notify_already_running(msg: str, want_tray: bool) -> None:
-    """Surface the 'already running' message. MessageBox only in tray/interactive
-    mode — in headless (SSH/--no-tray) sessions a modal dialog can block forever
-    with no desktop, so just print there."""
-    if want_tray and sys.platform == "win32":
+    """Surface a 'cannot start' message. A MessageBox is shown only on an interactive
+    desktop (a windowed double-click) — in a headless / SSH / Session-0 session a modal
+    dialog can block forever against an invisible desktop, so we just print there.
+    ``want_tray`` is accepted for callers but the real gate is :func:`_has_desktop`."""
+    if sys.platform == "win32" and _has_desktop():
         try:
             import ctypes
-            ctypes.windll.user32.MessageBoxW(0, msg, "win-agent already running", 0x40)
+            ctypes.windll.user32.MessageBoxW(0, msg, "win-agent", 0x30)  # MB_ICONWARNING
             return
         except Exception:
             pass
     _safe_print(msg)
+
+
+def _has_desktop() -> bool:
+    """True if this process is attached to an interactive desktop, so a window/tray
+    icon can actually be shown. False under Session 0 (services) and non-interactive
+    window stations (OpenSSH sessions, …) — exactly where a MessageBox would be
+    invisible or hang forever (the 'headless hang')."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        k = ctypes.windll.kernel32
+        sid = ctypes.c_uint(0)
+        # Session 0 = services: no interactive desktop.
+        if k.ProcessIdToSessionId(k.GetCurrentProcessId(), ctypes.byref(sid)) and sid.value == 0:
+            return False
+        # OpenInputDesktop succeeds only when an interactive desktop receives input
+        # in this process's window station.
+        h = u.OpenInputDesktop(0, False, 0x0001)  # DESKTOP_READOBJECTS
+        if not h:
+            return False
+        u.CloseDesktop(h)
+        return True
+    except Exception:
+        return False
+
+
+def _port_owner(port: int) -> tuple[int, str, str] | None:
+    """Return ``(pid, image_name, command_line)`` for the process listening on ``port``,
+    or ``None`` if there is no listener / it can't be read. Single PowerShell call."""
+    import subprocess
+    script = (
+        "$ErrorActionPreference='SilentlyContinue';"
+        "$c = Get-NetTCPConnection -LocalPort %d -State Listen | Select-Object -First 1;"
+        "if (-not $c) { '' }"
+        "else {"
+        "  $p = Get-CimInstance Win32_Process -Filter \"ProcessId=$($c.OwningProcess)\";"
+        "  \"$($c.OwningProcess)|$($p.Name)|$($p.CommandLine)\""
+        "}"
+    ) % int(port)
+    try:
+        out = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, text=True, timeout=8,
+        ).stdout.strip()
+    except Exception:
+        return None
+    if not out:
+        return None
+    pid_s, _, rest = out.partition("|")
+    name, _, cmdline = rest.partition("|")
+    try:
+        pid = int(pid_s)
+    except ValueError:
+        return None
+    return (pid, name, cmdline)
+
+
+def _is_own_pid(owner: tuple[int, str, str] | None) -> bool:
+    """Would it be safe to kill this process as a previous win-agent? True only for the
+    frozen ``win-agent.exe`` or a python interpreter whose command line runs win_agent."""
+    if not owner:
+        return False
+    _pid, name, cmdline = owner
+    name_l = (name or "").lower()
+    cmd_l = (cmdline or "").lower()
+    if name_l == "win-agent.exe":
+        return True
+    if name_l in ("python.exe", "pythonw.exe", "py.exe"):
+        return "win_agent" in cmd_l or "win-agent" in cmd_l
+    return False
+
+
+def _kill_pid(pid: int) -> bool:
+    import subprocess
+    try:
+        r = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+             f"Stop-Process -Id {int(pid)} -Force -ErrorAction Stop"],
+            capture_output=True, timeout=8,
+        )
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def _stop_previous_instance(port: int) -> str:
+    """Stop a previous win-agent that owns ``port``.
+
+    Returns ``'stopped'`` (killed ours), ``'foreign'`` (someone else / unknown owns the
+    port — do not touch), or ``'failed'`` (looked like ours but couldn't be killed)."""
+    owner = _port_owner(port)
+    if not owner or not _is_own_pid(owner):
+        return "foreign"
+    if not _kill_pid(owner[0]):
+        return "failed"
+    return "stopped"
+
+
+def _wait_until_port_free(port: int, timeout: float = 6.0) -> bool:
+    import time
+    deadline = time.monotonic() + timeout
+    while _port_in_use(port):
+        if time.monotonic() >= deadline:
+            return not _port_in_use(port)
+        time.sleep(0.15)
+    return True
+
+
+def _wait_until_port_bound(port: int, timeout: float = 6.0) -> bool:
+    import time
+    deadline = time.monotonic() + timeout
+    while not _port_in_use(port):
+        if time.monotonic() >= deadline:
+            return _port_in_use(port)
+        time.sleep(0.15)
+    return True
+
+
+def _message_box(text: str, title: str = "win-agent", flags: int = 0x40) -> None:
+    """MessageBox on an interactive Windows desktop; fall back to print elsewhere, on
+    a non-interactive session (SSH / Session 0), or on failure — never blocks headless."""
+    if sys.platform == "win32" and _has_desktop():
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, text, title, flags)
+            return
+        except Exception:
+            pass
+    _safe_print(text)
+
+
+def _show_status_popup(host: str, port: int, token: str, stopped_previous: bool,
+                       has_tray: bool, stop: Callable[[], None]) -> None:
+    """Status popup for a windowed launch. With ``has_tray`` it is a dismissible splash;
+    without, it is persistent and clicking OK stops the server (the popup is the only UI
+    in the no-tray case)."""
+    try:
+        from .tray import connect_command, copy_to_clipboard
+        copied = copy_to_clipboard(connect_command(host, port, token))
+    except Exception:
+        copied = False
+    lines = ["win-agent is running."]
+    if stopped_previous:
+        lines.append("(stopped a previous instance and restarted.)")
+    lines += ["", f"URL:   http://{host}:{port}/mcp", f"Token: {token}"]
+    if copied:
+        lines += ["", "Connect command copied to clipboard — paste into Claude Code."]
+    if has_tray:
+        lines += ["", "A tray icon is in the bottom-right corner",
+                  "(if hidden, click the ^ overflow chevron).",
+                  "", "Click OK to close this notice."]
+    else:
+        lines += ["", "No tray icon is available.",
+                  "Click OK to STOP win-agent and exit."]
+    _message_box("\n".join(lines), "win-agent", 0x40)
+    if not has_tray:
+        stop()
 
 
 def get_mcp_app(mcp) -> Any:
@@ -204,22 +364,39 @@ def make_uvicorn_server(app, host: str, port: int):
 
 
 def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
-          log_path: str | None = None, want_tray: bool = False) -> None:
+          log_path: str | None = None, want_tray: bool = False,
+          windowed: bool = False) -> None:
     import os
     import threading
     import time
 
     log_path = log_path or os.path.join(os.path.expanduser("~"), ".win-agent", "audit.jsonl")
 
-    # Refuse to start a second instance on the same port — tell the user where
-    # the running one is instead of silently failing on bind.
+    # Port busy? Try to stop a *previous win-agent* and take over. We only ever kill a
+    # process we can prove is ours (frozen exe / `python -m win_agent`); a foreign app
+    # squatting the port is left alone and we refuse instead of nuking the wrong thing.
+    stopped_previous = False
     if _port_in_use(port):
-        msg = (f"win-agent is already running on port {port} (or the port is in use).\n\n"
-               f"Check the system tray icon, or run 'win-agent info' to see its URL/token.\n"
-               f"Stop the other instance before starting a new one, or use --port.")
-        _safe_print("ERROR: " + msg.replace("\n\n", " "))
-        _notify_already_running(msg, bool(want_tray))
-        return
+        outcome = _stop_previous_instance(port)
+        if outcome in ("foreign", "failed"):
+            msg = (f"Port {port} is already in use — by another program, or by a "
+                   f"win-agent in a different session/account that can't be stopped from here.\n\n"
+                   f"Free the port (or use --port) and relaunch. To recover a running "
+                   f"win-agent's URL/token, run:  win-agent info")
+            _safe_print("ERROR: " + msg.replace("\n\n", " "))
+            _notify_already_running(msg, bool(want_tray))
+            return
+        # 'stopped' (or the port freed on its own): wait for the socket to release.
+        if not _wait_until_port_free(port, timeout=6.0):
+            msg = (f"Port {port} is still in use after stopping the previous instance. "
+                   f"Wait a moment and relaunch, or use --port.")
+            _safe_print("ERROR: " + msg)
+            _notify_already_running(msg, bool(want_tray))
+            return
+        time.sleep(0.3)  # let the released socket settle before we rebind
+        stopped_previous = (outcome == "stopped")
+        if stopped_previous:
+            _safe_print(f"[stopped previous win-agent on port {port}; restarting]")
 
     audit = AuditLog(log_path)
     display_host = _display_host(host)
@@ -252,17 +429,51 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
         except Exception:
             use_tray = False
 
+    interactive = bool(windowed) and _has_desktop()
+
+    # --- windowed (double-click) launch: uvicorn on a worker thread, main thread owns
+    #     the status popup and (optionally) the tray icon. ---
+    if windowed:
+        threading.Thread(target=server.run, daemon=True).start()
+        if not _wait_until_port_bound(port, timeout=6.0):
+            _message_box(f"Could not bind to port {port}.\nSee win-agent.stdout.log.",
+                         "win-agent", 0x10)  # MB_ICONERROR
+            stop()
+            return
+        if use_tray:
+            from . import tray
+            if interactive:
+                # Splash popup on a side thread so the tray icon appears right away;
+                # dismissing it just closes the notice (the tray is the persistent UI).
+                threading.Thread(
+                    target=_show_status_popup,
+                    args=(display_host, port, token, stopped_previous, True, stop),
+                    daemon=True,
+                ).start()
+            try:
+                tray.run(display_host, port, token, log_path, stop)
+                return  # user stopped via the tray icon
+            except Exception as e:
+                _safe_print(f"[tray unavailable ({e}); serving headless until stopped]")
+        elif interactive:
+            # No tray, but we have a desktop: the popup IS the UI. Clicking OK stops & exits.
+            _show_status_popup(display_host, port, token, stopped_previous, False, stop)
+        # headless hold (no tray, or tray failed, or non-interactive): block until stopped.
+        while not server.should_exit:
+            time.sleep(0.5)
+        return
+
+    # --- terminal launch: original behavior (uvicorn owns the main thread when headless). ---
     if use_tray:
-        # uvicorn on a worker thread; tray icon owns the main thread.
+        from . import tray
         threading.Thread(target=server.run, daemon=True).start()
         try:
             tray.run(display_host, port, token, log_path, stop)
-            return  # user stopped via the tray icon
+            return
         except Exception as e:
             _safe_print(f"[tray unavailable ({e}); serving headless until killed]")
             while not server.should_exit:
                 time.sleep(0.5)
             return
 
-    # headless: blocks the main thread
     server.run()

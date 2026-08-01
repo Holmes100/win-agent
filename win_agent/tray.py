@@ -35,19 +35,29 @@ def _icon_image():
     return img
 
 
-def _copy_to_clipboard(text: str) -> None:
-    """Copy text to the Windows clipboard: ctypes first (fast), PowerShell fallback."""
+def copy_to_clipboard(text: str) -> bool:
+    """Copy text to the Windows clipboard. ctypes first (fast), PowerShell fallback.
+    Returns True on success."""
     if _copy_ctypes(text):
-        return
+        return True
     try:
         import subprocess
         subprocess.run(
             ["powershell.exe", "-NoProfile", "-Command",
              "[Console]::In.ReadToEnd() | Set-Clipboard"],
-            input=text, text=True, timeout=5, check=False,
+            input=text, text=True, timeout=5, check=True,
         )
+        return True
     except Exception:
-        pass
+        return False
+
+
+def connect_command(host: str, port: int, token: str) -> str:
+    """The `claude mcp add ...` command for connecting a Claude Code client.
+    Shared by the tray menu and the windowed-launch status popup."""
+    url = f"http://{host}:{port}/mcp"
+    return (f'claude mcp add --transport http win-agent {url} '
+            f'--header "Authorization: Bearer {token}"')
 
 
 def _copy_ctypes(text: str) -> bool:
@@ -107,9 +117,7 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
     import webbrowser
     from pystray import Icon, Menu, MenuItem
 
-    url = f"http://{host}:{port}/mcp"
-    connect_cmd = (f'claude mcp add --transport http win-agent {url} '
-                   f'--header "Authorization: Bearer {token}"')
+    connect_cmd = connect_command(host, port, token)
 
     def _open_info(icon, item):
         try:
@@ -137,8 +145,8 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
         MenuItem(f"win-agent  {host}:{port}", None, enabled=False),
         MenuItem(f"token  {token[:6]}……", None, enabled=False),
         Menu.SEPARATOR,
-        MenuItem("Copy connect command", lambda i, it: _copy_to_clipboard(connect_cmd), default=True),
-        MenuItem("Copy token", lambda i, it: _copy_to_clipboard(token)),
+        MenuItem("Copy connect command", lambda i, it: copy_to_clipboard(connect_cmd), default=True),
+        MenuItem("Copy token", lambda i, it: copy_to_clipboard(token)),
         MenuItem("Open info page", _open_info),
         MenuItem("Show audit log", _show_audit),
         Menu.SEPARATOR,
