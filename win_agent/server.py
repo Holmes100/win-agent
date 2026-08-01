@@ -176,6 +176,16 @@ def _wait_until_port_free(port: int, timeout: float = 6.0) -> bool:
     return True
 
 
+def _find_free_port(start: int, count: int = 20) -> int | None:
+    """First free port from ``start+1`` upward — used when the default port is taken by
+    a foreign app we won't kill, so a plain double-click still works. None if the next
+    ``count`` ports are all in use."""
+    for p in range(int(start) + 1, int(start) + 1 + count):
+        if not _port_in_use(p):
+            return p
+    return None
+
+
 def _wait_server_started(port: int, thread, timeout: float = 30.0) -> str:
     """Wait for uvicorn to come up on its worker thread.
 
@@ -208,7 +218,7 @@ def _message_box(text: str, title: str = "win-agent", flags: int = 0x40) -> None
 
 
 def _show_status_popup(host: str, port: int, token: str, stopped_previous: bool,
-                       has_tray: bool, stop: Callable[[], None]) -> None:
+                       has_tray: bool, stop: Callable[[], None], note: str = "") -> None:
     """Status popup for a windowed launch. With ``has_tray`` it is a dismissible splash;
     without, it is persistent and clicking OK stops the server (the popup is the only UI
     in the no-tray case)."""
@@ -220,6 +230,8 @@ def _show_status_popup(host: str, port: int, token: str, stopped_previous: bool,
     lines = ["win-agent is running."]
     if stopped_previous:
         lines.append("(stopped a previous instance and restarted.)")
+    if note:
+        lines.append(note)
     lines += ["", f"URL:   http://{host}:{port}/mcp", f"Token: {token}"]
     if copied:
         lines += ["", "Connect command copied to clipboard — paste into Claude Code."]
@@ -384,27 +396,36 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
     # process we can prove is ours (frozen exe / `python -m win_agent`); a foreign app
     # squatting the port is left alone and we refuse instead of nuking the wrong thing.
     stopped_previous = False
+    port_note = ""
     if _port_in_use(port):
         outcome = _stop_previous_instance(port)
         if outcome in ("foreign", "failed"):
-            msg = (f"Port {port} is already in use — by another program, or by a "
-                   f"win-agent in a different session/account that can't be stopped from here.\n\n"
-                   f"Free the port (or use --port) and relaunch. To recover a running "
-                   f"win-agent's URL/token, run:  win-agent info")
-            _safe_print("ERROR: " + msg.replace("\n\n", " "))
-            _notify_already_running(msg, bool(want_tray))
-            return
-        # 'stopped' (or the port freed on its own): wait for the socket to release.
-        if not _wait_until_port_free(port, timeout=6.0):
-            msg = (f"Port {port} is still in use after stopping the previous instance. "
-                   f"Wait a moment and relaunch, or use --port.")
-            _safe_print("ERROR: " + msg)
-            _notify_already_running(msg, bool(want_tray))
-            return
-        time.sleep(0.3)  # let the released socket settle before we rebind
-        stopped_previous = (outcome == "stopped")
-        if stopped_previous:
-            _safe_print(f"[stopped previous win-agent on port {port}; restarting]")
+            # Port is held by a non-win-agent program (another app squatting it) or by an
+            # instance we can't stop. We never kill foreign apps — instead pick the next
+            # free port so a plain double-click still works.
+            alt = _find_free_port(port, count=20)
+            if alt:
+                port_note = f"Port {port} is in use by another program; using port {alt} instead."
+                _safe_print(f"[{port_note}]")
+                port = alt
+            else:
+                msg = (f"Port {port} is in use by another program and the next 20 ports "
+                       f"are taken too. Free a port (or run win-agent with --port) and relaunch.")
+                _safe_print("ERROR: " + msg)
+                _notify_already_running(msg, bool(want_tray))
+                return
+        else:
+            # 'stopped' (or the port freed on its own): wait for the socket to release.
+            if not _wait_until_port_free(port, timeout=6.0):
+                msg = (f"Port {port} is still in use after stopping the previous instance. "
+                       f"Wait a moment and relaunch, or use --port.")
+                _safe_print("ERROR: " + msg)
+                _notify_already_running(msg, bool(want_tray))
+                return
+            time.sleep(0.3)  # let the released socket settle before we rebind
+            stopped_previous = (outcome == "stopped")
+            if stopped_previous:
+                _safe_print(f"[stopped previous win-agent on port {port}; restarting]")
 
     audit = AuditLog(log_path)
     display_host = _display_host(host)
@@ -460,6 +481,7 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
                 threading.Thread(
                     target=_show_status_popup,
                     args=(display_host, port, token, stopped_previous, True, stop),
+                    kwargs={"note": port_note},
                     daemon=True,
                 ).start()
             try:
@@ -469,7 +491,7 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
                 _safe_print(f"[tray unavailable ({e}); serving headless until stopped]")
         elif interactive:
             # No tray, but we have a desktop: the popup IS the UI. Clicking OK stops & exits.
-            _show_status_popup(display_host, port, token, stopped_previous, False, stop)
+            _show_status_popup(display_host, port, token, stopped_previous, False, stop, note=port_note)
         # headless hold (no tray, or tray failed, or non-interactive): block until stopped.
         while not server.should_exit:
             time.sleep(0.5)
