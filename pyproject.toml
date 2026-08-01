@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "win-agent"
-version = "0.1.0"
+version = "0.2.0"
 description = "A remote MCP tool server that lets an external agent diagnose and fix a Windows PC (SSH-like, but with structured tools)."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "win-agent" }]
 dependencies = [
-    "mcp",
+    "mcp<2",  # pin: mcp 2.0 removed mcp.server.fastmcp (ModuleNotFoundError in frozen exe). Revisit on 2.0 migration.
     "uvicorn",
     "starlette",
     "psutil",

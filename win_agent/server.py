@@ -176,14 +176,22 @@ def _wait_until_port_free(port: int, timeout: float = 6.0) -> bool:
     return True
 
 
-def _wait_until_port_bound(port: int, timeout: float = 6.0) -> bool:
+def _wait_server_started(port: int, thread, timeout: float = 30.0) -> str:
+    """Wait for uvicorn to come up on its worker thread.
+
+    Returns ``'bound'`` (port is listening), ``'crashed'`` (the server thread died
+    without binding — a real bind error), or ``'timeout'`` (still not bound but the
+    thread is alive — a slow frozen-exe cold start, which we tolerate rather than
+    killing the server)."""
     import time
     deadline = time.monotonic() + timeout
-    while not _port_in_use(port):
-        if time.monotonic() >= deadline:
-            return _port_in_use(port)
-        time.sleep(0.15)
-    return True
+    while time.monotonic() < deadline:
+        if _port_in_use(port):
+            return "bound"
+        if not thread.is_alive():
+            return "crashed"
+        time.sleep(0.2)
+    return "timeout"
 
 
 def _message_box(text: str, title: str = "win-agent", flags: int = 0x40) -> None:
@@ -434,12 +442,16 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
     # --- windowed (double-click) launch: uvicorn on a worker thread, main thread owns
     #     the status popup and (optionally) the tray icon. ---
     if windowed:
-        threading.Thread(target=server.run, daemon=True).start()
-        if not _wait_until_port_bound(port, timeout=6.0):
-            _message_box(f"Could not bind to port {port}.\nSee win-agent.stdout.log.",
+        srv_thread = threading.Thread(target=server.run, daemon=True)
+        srv_thread.start()
+        state = _wait_server_started(port, srv_thread, timeout=30.0)
+        if state == "crashed":
+            _message_box(f"Could not start the server on port {port}.\nSee win-agent.stdout.log.",
                          "win-agent", 0x10)  # MB_ICONERROR
             stop()
             return
+        # 'bound' or 'timeout' (slow cold start): proceed — uvicorn finishes on its
+        # own thread while the main thread runs the popup / tray / hold loop.
         if use_tray:
             from . import tray
             if interactive:
