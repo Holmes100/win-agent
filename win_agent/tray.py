@@ -197,8 +197,9 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
             icon.visible = False
             icon.stop()
 
+    from . import __version__
     items = [
-        MenuItem(f"win-agent  {host}:{port}", None, enabled=False),
+        MenuItem(f"win-agent v{__version__}  {host}:{port}", None, enabled=False),
         MenuItem(f"token  {token[:6]}……", None, enabled=False),
         Menu.SEPARATOR,
     ]

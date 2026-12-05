@@ -6,4 +6,4 @@ external agent over MCP. Start it, point your MCP client at it, debug, then
 shut it down.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.3.0"

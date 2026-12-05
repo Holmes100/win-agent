@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "win-agent"
-version = "0.2.0"
+version = "0.3.0"
 description = "A remote MCP tool server that lets an external agent diagnose and fix a Windows PC (SSH-like, but with structured tools)."
 readme = "README.md"
 requires-python = ">=3.11"
