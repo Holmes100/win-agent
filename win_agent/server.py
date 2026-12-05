@@ -809,7 +809,8 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
                      relay_only_auth=current_cred["relay_only"]),
                  rotate_token_fn=(rotate_token if auth_state["on"] else None),
                  auth_toggle_fn=set_auth_required,
-                 auth_state_getter=lambda: auth_state["on"])
+                 auth_state_getter=lambda: auth_state["on"],
+                 setup_fn=relay_setup_and_restart)
                 return  # user stopped via the tray icon
             except Exception as e:
                 _safe_print(f"[tray unavailable ({e}); serving headless until stopped]")
@@ -833,7 +834,8 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
                      relay_only_auth=current_cred["relay_only"]),
                  rotate_token_fn=(rotate_token if auth_state["on"] else None),
                  auth_toggle_fn=set_auth_required,
-                 auth_state_getter=lambda: auth_state["on"])
+                 auth_state_getter=lambda: auth_state["on"],
+                 setup_fn=relay_setup_and_restart)
             return
         except Exception as e:
             _safe_print(f"[tray unavailable ({e}); serving headless until killed]")
