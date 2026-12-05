@@ -90,7 +90,15 @@ def main(argv: list[str] | None = None) -> None:
                              "works with the network down)")
     parser.add_argument("--token",
                         default=os.environ.get("WIN_AGENT_TOKEN") or cfg.get("token", ""),
-                        help="auth token (default: random, printed/shown at startup)")
+                        help="access token for this PC's tools (default: random, "
+                             "printed/shown at startup). When relaying, this is the "
+                             "credential agents use — the relay additionally issues "
+                             "its own edge token automatically")
+    parser.add_argument("--no-auth", action="store_true",
+                        help="disable access-token verification: anyone who can reach "
+                             "the endpoint can use the tools. For trusted LANs only; "
+                             "when relaying, the relay's edge token still gates the "
+                             "tunnel. Mutually exclusive with --token")
     parser.add_argument("--relay", default=cfg.get("relay", ""),
                         help="publish this machine through a public relay for NAT traversal "
                              "(wss://relay.example.com); requires --host-code. The relay "
@@ -138,15 +146,20 @@ def main(argv: list[str] | None = None) -> None:
                      "e.g. --host-code mom-pc)")
     if args.host_code and not args.relay:
         parser.error("--host-code requires --relay")
+    if args.no_auth and args.token:
+        parser.error("--no-auth and --token are mutually exclusive (one decides "
+                     "whether the PC verifies access tokens)")
     if args.relay:
         from .tunnel import validate_host_code
         err = validate_host_code(args.host_code)
         if err:
             parser.error(f"--host-code: {err}")
-        if not args.token:
-            print("NOTE: no --token set — a random one is generated each launch. "
-                  "In relay mode this is fine: the relay issues a client token "
-                  "automatically and this PC memorizes it. Without a relay, a fixed --token keeps client configs valid across restarts.\n", file=sys.stderr)
+        if not args.token and not args.no_auth:
+            print("NOTE: no --token set — a random one is generated each launch, so "
+                  "client configs break on every restart. Either set a fixed --token "
+                  "(the access credential agents use) or --no-auth (no verification; "
+                  "through a relay, the relay's edge token is then the only gate).\n",
+                  file=sys.stderr)
 
     if sys.platform != "win32" and not args.demo:
         print("WARNING: not running on Windows. PowerShell/CIM tools will likely fail.\n"
@@ -169,7 +182,8 @@ def main(argv: list[str] | None = None) -> None:
     serve(host=args.host, port=args.port, token=args.token or None,
           log_path=args.log, want_tray=want_tray, windowed=windowed,
           relay=args.relay, host_code=args.host_code,
-          relay_passkey=args.relay_passkey, req_timeout=args.req_timeout)
+          relay_passkey=args.relay_passkey, req_timeout=args.req_timeout,
+          no_auth=args.no_auth)
 
 
 if __name__ == "__main__":

@@ -59,22 +59,37 @@ def connect_command(host: str, port: int, token: str) -> str:
     return f"URL: {url}\nAuthorization: Bearer {token}"
 
 
-def build_connect_info(lan_url: str, relay_url: str, token: str) -> str:
+def build_connect_info(lan_url: str, relay_url: str, token: str,
+                       relay_only_auth: bool = False) -> str:
     """The agent-facing connect instruction: every reachable URL — LAN first,
-    relay as fallback — and ONE bearer token valid for all of them (the relay
-    issues the token and the PC adopts it as its own, so both hops check the
-    same value). Single-URL setups keep the plain two-line shape."""
+    relay as fallback — and the credential that applies:
+
+    - ``token`` present, ``relay_only_auth=False``: the PC's own access token;
+      one credential works on the LAN and through the relay.
+    - ``relay_only_auth=True`` (--no-auth PC): the token is the relay's edge
+      gate; it applies ONLY to the relay URL — the LAN URL needs no auth.
+    - ``token`` empty: the setup needs no auth at all.
+    """
     if lan_url and relay_url:
         lines = [
             f"URL (LAN, try first): {lan_url}",
             f"URL (relay, fallback): {relay_url}",
-            f"Authorization: Bearer {token}",
-            "Try the LAN URL first; if unreachable, use the relay URL. Same token for both.",
         ]
+        if token and relay_only_auth:
+            lines.append(f"Authorization: Bearer {token}")
+            lines.append("(the token is required for the relay URL only; "
+                         "the LAN URL needs no auth)")
+        elif token:
+            lines.append(f"Authorization: Bearer {token}")
+            lines.append("Try the LAN URL first; if unreachable, use the relay URL. "
+                         "Same token for both.")
+        else:
+            lines.append("(no auth required)")
     else:
         url = lan_url or relay_url
-        lines = ([f"URL: {url}", f"Authorization: Bearer {token}"] if url
-                 else [f"Authorization: Bearer {token}"])
+        lines = ([f"URL: {url}"] if url else [])
+        if token:
+            lines.append(f"Authorization: Bearer {token}")
     return "\n".join(lines)
 
 

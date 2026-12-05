@@ -302,11 +302,16 @@ class TokenAuth:
 
 
 class RootApp:
-    """Serves a small info page at / and health at /health; everything else to MCP+auth."""
+    """Serves a small info page at / and health at /health; everything else to MCP+auth.
+
+    ``token`` falsy disables bearer verification entirely (--no-auth): anyone
+    who can reach the endpoint can use the tools. Intended for trusted LANs;
+    when relaying, the relay's edge check still gates the tunnel.
+    """
 
     def __init__(self, mcp_app: Any, token: str, host: str, port: int,
                  display_host: str | None = None) -> None:
-        self.authed = TokenAuth(mcp_app, token)
+        self.authed = TokenAuth(mcp_app, token) if token else mcp_app
         self.token = token
         self.host = host
         self.port = port
@@ -347,16 +352,22 @@ def build_app(token: str | None, audit: AuditLog, host: str, port: int,
               host_code: str = "", relay_passkey: str = "",
               req_timeout: float = 3600.0,
               relay_client_token: str = "",
-              on_client_token: Any = None) -> tuple[Any, str]:
+              on_client_token: Any = None,
+              no_auth: bool = False) -> tuple[Any, str]:
     """Build the FastMCP app + auth wrapper. Returns (asgi_app, token).
 
-    With ``relay`` set, the returned app additionally runs the outbound tunnel
-    client (NAT traversal): the tunnel shares uvicorn's event loop and the same
-    in-process FastMCP app, driven from the ASGI lifespan. The relay ISSUES a
-    client token on first registration; ``relay_client_token`` is what a
-    previous run memorized (sent back to re-authenticate), and when the relay
-    issues/affirms a token we hot-swap the local bearer token to the same
-    value, so relay-side and PC-side checks always agree.
+    Credentials live on two layers with distinct roles:
+
+    - The PC's own ``token`` (--token) is the ACCESS credential for the tools.
+      ``no_auth=True`` disables it entirely (trusted LANs; when relaying, the
+      relay edge still gates the tunnel).
+    - In relay mode the relay additionally ISSUES a client token (anti-
+      freeload edge gate + code-claim protection). It is NOT adopted as the
+      PC's credential — the PC keeps whatever access credential it has, and
+      the relay accepts both at its edge.
+
+    With ``relay`` set, the returned app also runs the outbound tunnel client
+    (NAT traversal) on uvicorn's event loop, driven from the ASGI lifespan.
     """
     import contextlib
 
@@ -384,7 +395,7 @@ def build_app(token: str | None, audit: AuditLog, host: str, port: int,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
     register_all(mcp, audit)
-    token = token or _new_token()
+    token = "" if no_auth else (token or _new_token())
     inner = get_mcp_app(mcp)
     app = RootApp(inner, token, host, port, display_host)
 
@@ -398,13 +409,10 @@ def build_app(token: str | None, audit: AuditLog, host: str, port: int,
         if err:
             raise ValueError(f"--host-code: {err}")
 
-        def _adopt_issued_token(tok: str) -> None:
-            # The relay issued/affirmed the client token for this code: make
-            # the PC-side bearer check accept exactly the same value, then let
-            # the caller persist/copy/notify it.
-            app.authed.token = tok
-            if on_client_token:
-                on_client_token(tok)
+        # The relay's issued client token is an EDGE credential (anti-
+        # freeload). It never replaces the PC's own access credential — the
+        # PC keeps whatever it was configured with (user --token, or none).
+        # The callback only records/copies the token for connect info.
 
         @contextlib.asynccontextmanager
         async def lifespan(_):
@@ -423,7 +431,8 @@ def build_app(token: str | None, audit: AuditLog, host: str, port: int,
                     lan_url=f"http://{display_host or host}:{port}/mcp",
                     req_timeout=req_timeout,
                     forward_url=f"http://{loopback}:{port}",
-                    on_client_token=_adopt_issued_token))
+                    on_client_token=on_client_token,
+                    pc_token=token))
                 try:
                     yield
                 finally:
@@ -451,7 +460,7 @@ def _print_banner(host: str, port: int, token: str, log_path: str,
     _safe_print(f"  URL:   http://{host}:{port}/mcp")
     if relay_url:
         _safe_print(f"  Relay: {relay_url}")
-    _safe_print(f"  Token: {token}")
+    _safe_print(f"  Token: {token or '(disabled - --no-auth)'}")
     _safe_print(f"  Audit: {log_path}")
     _safe_print("-" * 64)
     _safe_print("  MCP client (LAN):       "
@@ -492,7 +501,8 @@ def serve_stdio(log_path: str | None = None) -> None:
 def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
           log_path: str | None = None, want_tray: bool = False,
           windowed: bool = False, relay: str = "", host_code: str = "",
-          relay_passkey: str = "", req_timeout: float = 3600.0) -> None:
+          relay_passkey: str = "", req_timeout: float = 3600.0,
+          no_auth: bool = False) -> None:
     import os
     import threading
     import time
@@ -549,16 +559,21 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
         from .tunnel import relay_http_url
         relay_url = relay_http_url(relay, host_code)
     lan_url = f"http://{display_host or host}:{port}/mcp"
-    current_token = {"t": ""}
+    # The credential shown to agents: the PC's own access token when one is
+    # set (works on LAN and through the relay), or the relay-issued edge
+    # token when the PC runs --no-auth (relay URL only).
+    current_cred = {"t": token or "", "relay_only": False}
 
     def on_client_token(tok: str) -> None:
-        current_token["t"] = tok
         try:
             runtime.update_relay_token(tok)
         except Exception:
             pass
         from .tray import build_connect_info, copy_to_clipboard
-        info = build_connect_info(lan_url, relay_url, tok)
+        if no_auth:
+            current_cred.update(t=tok, relay_only=True)
+        info = build_connect_info(lan_url, relay_url, current_cred["t"],
+                                  relay_only_auth=current_cred["relay_only"])
         copied = False
         try:
             copied = copy_to_clipboard(info)
@@ -582,8 +597,10 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
                            relay=relay, host_code=host_code,
                            relay_passkey=relay_passkey, req_timeout=req_timeout,
                            relay_client_token=prev_client_token,
-                           on_client_token=on_client_token)
-    current_token["t"] = token
+                           on_client_token=on_client_token,
+                           no_auth=no_auth)
+    if not no_auth:
+        current_cred["t"] = token
     relay_url = getattr(getattr(app, "state", None), "relay_url", "") or relay_url
     _print_banner(display_host, port, token, log_path, relay_url)
 
@@ -642,7 +659,8 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
             try:
                 tray.run(display_host, port, token, log_path, stop,
                  connect_info_getter=lambda: tray.build_connect_info(
-                     lan_url, relay_url, current_token["t"]))
+                     lan_url, relay_url, current_cred["t"],
+                     relay_only_auth=current_cred["relay_only"]))
                 return  # user stopped via the tray icon
             except Exception as e:
                 _safe_print(f"[tray unavailable ({e}); serving headless until stopped]")
@@ -662,7 +680,8 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
         try:
             tray.run(display_host, port, token, log_path, stop,
                  connect_info_getter=lambda: tray.build_connect_info(
-                     lan_url, relay_url, current_token["t"]))
+                     lan_url, relay_url, current_cred["t"],
+                     relay_only_auth=current_cred["relay_only"]))
             return
         except Exception as e:
             _safe_print(f"[tray unavailable ({e}); serving headless until killed]")

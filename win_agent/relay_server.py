@@ -45,7 +45,8 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket
 
-from .tunnel import MAX_BODY, filter_request_headers, filter_response_headers, validate_host_code
+from .tunnel import (MAX_BODY, filter_request_headers, filter_response_headers,
+                     sha256_hex, validate_host_code)
 
 
 def _new_client_token() -> str:
@@ -99,10 +100,11 @@ class RelayState:
         return hmac.compare_digest(str(provided or ""), str(self.passkey))
 
     def register(self, code: str, websocket: WebSocket, client_token: str,
-                 lan: str) -> None:
+                 lan: str, pc_token_sha256: str = "") -> None:
         self.tunnels[code] = websocket
         rec = self.hosts.setdefault(code, {})
         rec["client_token"] = client_token
+        rec["pc_token_sha256"] = pc_token_sha256  # hash only; the PC keeps its secret
         rec["lan"] = lan
         rec["since"] = datetime.datetime.now().isoformat(timespec="seconds")
         self.save()
@@ -146,6 +148,25 @@ def decide_register(existing: dict[str, Any] | None, *, passkey_ok: bool,
     return True, "registered, client token issued", _new_client_token()
 
 
+def edge_auth_ok(rec: dict[str, Any] | None, presented: str) -> bool:
+    """May this request through the relay edge? (data-path anti-freeloading)
+
+    Accepted: the relay-issued client token for this code (its own role:
+    keeping freeloaders off the tunnel), OR the PC's own access token — the
+    PC is the authority on its own credential, so if it presented that, we
+    forward and let the PC be the judge. Codes with neither stored credential
+    stay open (legacy state).
+    """
+    rec = rec or {}
+    client_token = rec.get("client_token") or ""
+    if client_token and hmac.compare_digest(client_token, presented or ""):
+        return True
+    pc_sha = rec.get("pc_token_sha256") or ""
+    if pc_sha and hmac.compare_digest(pc_sha, sha256_hex(presented or "")):
+        return True
+    return not client_token and not pc_sha
+
+
 async def ws_register(websocket: WebSocket) -> None:
     code = websocket.path_params.get("code", "")
     state: RelayState = websocket.app.state.relay
@@ -165,7 +186,9 @@ async def ws_register(websocket: WebSocket) -> None:
         print(f"[relay] rejected '{code}': {reason}")
         return
     await websocket.accept()
-    state.register(code, websocket, client_token, qp.get("lan", ""))
+    pc_token_sha = sha256_hex(qp.get("pc-token", "")) if qp.get("pc-token") else ""
+    state.register(code, websocket, client_token, qp.get("lan", ""),
+                   pc_token_sha256=pc_token_sha)
     # Hand the issued client token to the PC — it adopts this as its MCP
     # bearer token and surfaces it for the agent's config ("copy connect info").
     with contextlib.suppress(Exception):
@@ -232,6 +255,16 @@ async def forward(request: Request) -> Response:
     expected = (state.hosts.get(code) or {}).get("client_token") or ""
     if expected:
         ok, via_query = _request_token_ok(request, expected)
+        if not ok:
+            # also accept the PC's own access token at the edge (its hash was
+            # registered) — the PC stays the authority on its credential.
+            presented = request.headers.get("authorization", "")
+            if presented.startswith("Bearer "):
+                presented = presented[len("Bearer "):]
+            else:
+                presented = request.query_params.get("token", "")
+            ok = edge_auth_ok(state.hosts.get(code), presented)
+            via_query = bool(request.query_params.get("token"))
         if not ok:
             return JSONResponse({"error": "unauthorized: missing or wrong client token"},
                                 status_code=401,

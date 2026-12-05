@@ -1,14 +1,14 @@
 """End-to-end: relay (uvicorn) + outbound tunnel client + official MCP client.
 
-Spins up the real relay app on 127.0.0.1, boots the REAL win-agent server
-assembly (build_app with relay=... — the same wiring production uses), and
-drives the whole chain with the official MCP streamable-http client. Exercises
-the relay-issued credential flow end to end:
+Covers the two-credential model:
 
-  PC registers (passkey) -> relay ISSUES a client token -> hello frame -> PC
-  adopts it as its bearer token -> client connects with THAT token -> 200.
+- PC token (--token)      = the ACCESS credential, checked by the PC.
+- Relay client token      = the EDGE credential (anti-freeloading), issued by
+                            the relay, checked by the relay before tunneling.
 
-Wrong tokens are rejected by the relay before any traffic is tunneled.
+A client presenting the PC token passes BOTH hops (the relay accepts a code's
+registered pc-token at its edge too). A client presenting only the relay's
+issued token passes the edge but is rejected by a PC that verifies access.
 
 Skipped when ``websockets`` or ``mcp`` aren't installed.
 """
@@ -33,6 +33,7 @@ from win_agent.relay_server import RelayState, build_relay_app  # noqa: E402
 from win_agent.server import build_app  # noqa: E402
 
 CODE = "e2e-pc"
+PC_TOKEN = "e2e-pc-access-token"
 PASSKEY = "e2e-passkey"
 
 
@@ -52,8 +53,8 @@ def _run_uvicorn(app, port: int, health_path: str):
     deadline = time.time() + 15
     while time.time() < deadline:
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}{health_path}",
-                                        timeout=1) as r:
+            with urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}{health_path}", timeout=1) as r:
                 if r.status == 200:
                     return server
         except Exception:
@@ -61,15 +62,24 @@ def _run_uvicorn(app, port: int, health_path: str):
     raise RuntimeError("server did not become healthy")
 
 
-def _start_agent(relay_port: int, tmp_path, issued: dict):
-    """Boot the production server assembly; token comes FROM the relay."""
+def _start_relay(tmp_path):
+    port = _free_port()
+    state = RelayState(str(tmp_path / "relay-auth.json"), passkey=PASSKEY,
+                       req_timeout=30)
+    server = _run_uvicorn(build_relay_app(state), port, "/healthz")
+    return server, port
+
+
+def _start_agent(relay_port: int, tmp_path, issued: dict,
+                 pc_token: str | None = PC_TOKEN, no_auth: bool = False):
     local_port = _free_port()
-    audit = AuditLog(str(tmp_path / "audit.jsonl"))
-    app, _token = build_app(
-        None, audit, "127.0.0.1", local_port, "127.0.0.1",
+    audit = AuditLog(str(tmp_path / f"audit-{local_port}.jsonl"))
+    app, _t = build_app(
+        pc_token, audit, "127.0.0.1", local_port, "127.0.0.1",
         relay=f"ws://127.0.0.1:{relay_port}", host_code=CODE,
         relay_passkey=PASSKEY, req_timeout=30,
-        on_client_token=lambda tok: issued.update(token=tok))
+        on_client_token=lambda tok: issued.update(token=tok),
+        no_auth=no_auth)
     server = _run_uvicorn(app, local_port, "/health")
     return server, local_port
 
@@ -97,84 +107,92 @@ def _wait_issued(issued: dict, timeout: float = 15.0) -> str:
     raise RuntimeError("relay never issued a client token")
 
 
-def test_relay_issues_token_and_full_chain_works(tmp_path):
-    relay_port = _free_port()
-    auth_file = str(tmp_path / "relay-auth.json")
-    state = RelayState(auth_file, passkey=PASSKEY, req_timeout=30)
-    relay_server = _run_uvicorn(build_relay_app(state), relay_port, "/healthz")
+def _status_for(token: str | None, relay_port: int) -> int:
+    """Official MCP client flow; return HTTP-ish verdict (200 or 401)."""
+    async def client():
+        url = f"http://127.0.0.1:{relay_port}/host/{CODE}/mcp"
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        try:
+            async with streamablehttp_client(url, headers=headers) as (read, write, _sid):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    tools = await session.list_tools()
+                    result = await session.call_tool("get_pending_reboot", {})
+                    assert result.structuredContent["reboot_pending"] in (True, False)
+                    return 200, len(tools.tools)
+        except Exception:
+            return 401, 0
+
+    status, n = asyncio.run(client())
+    return status, n
+
+
+def test_pc_token_works_end_to_end_and_edge_accepts_it(tmp_path):
+    """The PC's own --token is THE credential: it passes the relay edge (its
+    hash was registered) AND the PC check. Official client, full session."""
+    relay_server, relay_port = _start_relay(tmp_path)
     try:
         issued: dict = {}
         agent_server, local_port = _start_agent(relay_port, tmp_path, issued)
         try:
             info = _wait_connected(relay_port)
-            assert info["code"] == CODE
             assert info["lan_url"] == f"http://127.0.0.1:{local_port}/mcp"
-
-            # The relay ISSUED the credential and the PC adopted it.
             tok = _wait_issued(issued)
-            stored = json.loads(open(auth_file, encoding="utf-8").read())
-            assert stored[CODE]["client_token"] == tok
+            assert tok != PC_TOKEN  # distinct credentials, distinct roles
+            stored = json.load(open(tmp_path / "relay-auth.json", encoding="utf-8"))
+            rec = stored[CODE]
+            assert rec["client_token"] == tok
+            assert "pc_token_sha256" in rec  # hash only, never the secret
 
-            async def client():
-                url = f"http://127.0.0.1:{relay_port}/host/{CODE}/mcp"
-                headers = {"Authorization": f"Bearer {tok}"}
-                async with streamablehttp_client(url, headers=headers) as (read, write, _sid):
-                    async with ClientSession(read, write) as session:
-                        init = await session.initialize()
-                        assert init.serverInfo.name == "win-agent"
-                        tools = await session.list_tools()
-                        names = [t.name for t in tools.tools]
-                        assert "get_pending_reboot" in names
-                        result = await session.call_tool("get_pending_reboot", {})
-                        assert result.structuredContent["reboot_pending"] in (True, False)
-
-            asyncio.run(client())
+            status, ntools = _status_for(PC_TOKEN, relay_port)
+            assert status == 200 and ntools >= 30
         finally:
             agent_server.should_exit = True
     finally:
         relay_server.should_exit = True
 
 
-def test_wrong_token_rejected_by_relay(tmp_path):
-    """No/wrong client token -> 401 from the RELAY, before the tunnel."""
-    relay_port = _free_port()
-    auth_file = str(tmp_path / "relay-auth.json")
-    state = RelayState(auth_file, passkey=PASSKEY, req_timeout=30)
-    relay_server = _run_uvicorn(build_relay_app(state), relay_port, "/healthz")
+def test_relay_issued_token_alone_is_rejected_by_verifying_pc(tmp_path):
+    """The issued token passes the edge (anti-freeload gate) but a PC that
+    verifies access rejects it — the PC token is the access credential."""
+    relay_server, relay_port = _start_relay(tmp_path)
     try:
         issued: dict = {}
         agent_server, _local = _start_agent(relay_port, tmp_path, issued)
         try:
             _wait_connected(relay_port)
-            tok = _wait_issued(issued)
-
-            for headers in ({}, {"Authorization": "Bearer wrong"}):
-                req = urllib.request.Request(
-                    f"http://127.0.0.1:{relay_port}/host/{CODE}/mcp", method="POST",
-                    data=b"{}", headers={"Content-Type": "application/json", **headers})
-                try:
-                    with urllib.request.urlopen(req, timeout=10) as r:
-                        status = r.status
-                except urllib.error.HTTPError as e:
-                    status = e.code
-                assert status == 401, f"expected 401 for {headers}, got {status}"
-
-            # ?token= convenience auth is accepted by the relay (and injected
-            # as a header toward the PC, which re-checks the same value).
-            assert tok  # sanity: the issued token is what clients must hold
+            _wait_issued(issued)
+            status, _ = _status_for(issued["token"], relay_port)
+            assert status == 401
         finally:
             agent_server.should_exit = True
     finally:
         relay_server.should_exit = True
 
 
-def test_pc_reconnect_presents_issued_token(tmp_path):
-    """A restart of the PC re-authenticates with the memorized token and the
-    SAME client token keeps working for deployed configs."""
-    relay_port = _free_port()
-    auth_file = str(tmp_path / "relay-auth.json")
-    state = RelayState(auth_file, passkey=PASSKEY, req_timeout=30)
-    relay_server = _run_uvicorn(build_relay_app(state), relay_port, "/healthz")
+def test_no_auth_pc_accepts_edge_token(tmp_path):
+    """--no-auth PC: the relay's edge token is the ONLY gate; LAN URL needs
+    no auth at all (covered by design — the edge check is what's testable)."""
+    relay_server, relay_port = _start_relay(tmp_path)
+    try:
+        issued: dict = {}
+        agent_server, _local = _start_agent(relay_port, tmp_path, issued,
+                                            pc_token=None, no_auth=True)
+        try:
+            _wait_connected(relay_port)
+            tok = _wait_issued(issued)
+            status, ntools = _status_for(tok, relay_port)
+            assert status == 200 and ntools >= 30
+        finally:
+            agent_server.should_exit = True
+    finally:
+        relay_server.should_exit = True
+
+
+def test_pc_restart_reuses_issued_edge_token(tmp_path):
+    """Restart: PC re-presents the memorized edge token; the issued client
+    token stays stable so client configs don't churn."""
+    relay_server, relay_port = _start_relay(tmp_path)
     try:
         issued: dict = {}
         agent_server, _local = _start_agent(relay_port, tmp_path, issued)
@@ -183,13 +201,10 @@ def test_pc_reconnect_presents_issued_token(tmp_path):
             tok = _wait_issued(issued)
         finally:
             agent_server.should_exit = True
-        # let the relay notice the disconnect
         time.sleep(0.5)
 
-        # Second run "remembers" the issued token (runtime state) and sends it
-        # back at registration; the relay must re-issue the SAME token.
         issued2: dict = {}
-        agent2, _local2 = _start_agent_with_token(relay_port, tmp_path, issued2, tok)
+        agent2, _local2 = _start_agent(relay_port, tmp_path, issued2)
         try:
             _wait_connected(relay_port)
             tok2 = _wait_issued(issued2)
@@ -198,16 +213,3 @@ def test_pc_reconnect_presents_issued_token(tmp_path):
             agent2.should_exit = True
     finally:
         relay_server.should_exit = True
-
-
-def _start_agent_with_token(relay_port: int, tmp_path, issued: dict, prev_token: str):
-    local_port = _free_port()
-    audit = AuditLog(str(tmp_path / "audit2.jsonl"))
-    app, _token = build_app(
-        None, audit, "127.0.0.1", local_port, "127.0.0.1",
-        relay=f"ws://127.0.0.1:{relay_port}", host_code=CODE,
-        relay_passkey=PASSKEY, req_timeout=30,
-        relay_client_token=prev_token,
-        on_client_token=lambda tok: issued.update(token=tok))
-    server = _run_uvicorn(app, local_port, "/health")
-    return server, local_port

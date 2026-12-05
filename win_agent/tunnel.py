@@ -53,17 +53,23 @@ def sha256_hex(text: str) -> str:
 
 
 def build_register_url(relay: str, code: str, client_token: str = "",
-                       passkey: str = "", lan_url: str = "") -> str:
+                       passkey: str = "", lan_url: str = "",
+                       pc_token: str = "") -> str:
     """The websocket URL the PC connects out on: /_register/<code>?params.
 
     ``client_token`` is the token a previous run of this PC received from the
     relay (hello frame) and memorized — presenting it re-authenticates the
-    machine to its code. ``relay`` is like ``wss://mcp.example.com``.
+    machine to its code. ``pc_token`` is this PC's OWN access credential
+    (--token): the relay stores only its hash and accepts it at the edge too,
+    so one credential works on LAN and through the relay. ``relay`` is like
+    ``wss://mcp.example.com``.
     """
     relay = (relay or "").rstrip("/")
     params = {"v": "1"}
     if client_token:
         params["client-token"] = client_token
+    if pc_token:
+        params["pc-token"] = pc_token
     if passkey:
         params["passkey"] = passkey
     if lan_url:
@@ -192,6 +198,7 @@ async def _serve_frame(dispatch: Callable, ws: Any, frame: dict[str, Any],
 
 async def run_tunnel(app: Any, relay: str, *, host_code: str,
                      client_token: str = "", passkey: str = "",
+                     pc_token: str = "",
                      lan_url: str = "", req_timeout: float = 3600.0,
                      forward_url: str = "",
                      on_client_token: Callable[[str], None] | None = None,
@@ -217,7 +224,8 @@ async def run_tunnel(app: Any, relay: str, *, host_code: str,
     if err:
         raise ValueError(err)
     log = on_log or (lambda msg: print(f"[tunnel] {msg}", file=sys.stderr))
-    url = build_register_url(relay, host_code, client_token, passkey, lan_url)
+    url = build_register_url(relay, host_code, client_token, passkey, lan_url,
+                             pc_token=pc_token)
     dispatch = make_forwarder(forward_url=forward_url, app=app, req_timeout=req_timeout)
 
     import websockets
