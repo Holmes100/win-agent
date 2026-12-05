@@ -290,15 +290,26 @@ async def run_tunnel(app: Any, relay: str, *, host_code: str,
                                 on_client_token(tok)
                             except Exception as e:  # noqa: BLE001
                                 log(f"client-token callback failed: {e}")
+                    if kind == "hello" and frame.get("client-token"):
+                        tok = str(frame["client-token"])
+                        log(f"relay client token received ({tok[:6]}…)")
+                        if on_client_token:
+                            try:
+                                on_client_token(tok)
+                            except Exception as e:  # noqa: BLE001
+                                log(f"client-token callback failed: {e}")
                         assigned = str(frame.get("code") or "")
                         if assigned and assigned != host_code:
                             # collision: the relay assigned a variant (name-2)
                             log(f"host code '{host_code}' taken — assigned '{assigned}'")
-                            if on_code_assigned:
-                                try:
-                                    on_code_assigned(assigned)
-                                except Exception as e:  # noqa: BLE001
-                                    log(f"code-assign callback failed: {e}")
+                        if assigned and on_code_assigned:
+                            # ALWAYS persist the final code — including the
+                            # no-change case — so restarts reuse it exactly
+                            # and never drift (holmes -> holmes-2 -> holmes-3...)
+                            try:
+                                on_code_assigned(assigned)
+                            except Exception as e:  # noqa: BLE001
+                                log(f"code-assign callback failed: {e}")
                         continue
                     if kind != "req":
                         continue
