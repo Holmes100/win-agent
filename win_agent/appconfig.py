@@ -10,7 +10,7 @@ in the CWD when running from source), it supplies DEFAULTS for the CLI flags:
       "relay": "wss://mcp.example.com", "host-code": "mom-pc",
       "relay-passkey": "...", "req-timeout": 3600.0,
       "no-tray": true, "demo": false,
-      "hosts-file": ""          // relay side only
+      "auth-file": ""           // relay side only
     }
 
 Precedence: explicit CLI flag > environment variable > this file > built-in
@@ -33,7 +33,7 @@ CONFIG_NAME = "win-agent.json"
 KNOWN_KEYS = {
     "host", "port", "token", "transport", "log",
     "relay", "host-code", "relay-passkey", "passkey",
-    "req-timeout", "no-tray", "demo", "hosts-file",
+    "req-timeout", "no-tray", "demo", "auth-file",
 }
 
 

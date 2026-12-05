@@ -17,7 +17,8 @@ RUNTIME_PATH = os.path.join(os.path.expanduser("~"), ".win-agent", "runtime.json
 
 
 def write_runtime(*, pid: int, host: str, port: int, url: str, token: str,
-                  log_path: str, tray: bool, relay_url: str = "") -> None:
+                  log_path: str, tray: bool, relay_url: str = "",
+                  relay_client_token: str = "") -> None:
     try:
         os.makedirs(os.path.dirname(RUNTIME_PATH), exist_ok=True)
         data = {
@@ -33,6 +34,8 @@ def write_runtime(*, pid: int, host: str, port: int, url: str, token: str,
         }
         if relay_url:
             data["relay_url"] = relay_url
+        if relay_client_token:
+            data["relay_client_token"] = relay_client_token
         with open(RUNTIME_PATH, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
     except Exception:
@@ -45,6 +48,20 @@ def read_runtime() -> dict | None:
             return json.load(f)
     except Exception:
         return None
+
+
+def update_relay_token(relay_client_token: str) -> None:
+    """Persist the relay-issued client token into the existing runtime state
+    (merge, don't clobber the rest — this runs while the server is live)."""
+    r = read_runtime() or {}
+    if not r:
+        return
+    r["relay_client_token"] = relay_client_token
+    try:
+        with open(RUNTIME_PATH, "w", encoding="utf-8") as f:
+            json.dump(r, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
 
 
 def _pid_alive(pid) -> bool:
@@ -79,7 +96,8 @@ def print_runtime_info() -> None:
     else:
         alive = _pid_alive(r.get("pid"))
         lines = ["win-agent runtime state" + ("" if alive else "  [process NOT running — stale state]")]
-        for key in ("pid", "url", "token", "host", "port", "started_at", "log_path", "tray"):
+        for key in ("pid", "url", "token", "host", "port", "started_at", "log_path",
+                    "tray", "relay_url", "relay_client_token"):
             if key in r:
                 lines.append(f"  {key}: {r[key]}")
         text = "\n".join(lines)

@@ -52,16 +52,18 @@ def sha256_hex(text: str) -> str:
     return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
 
 
-def build_register_url(relay: str, code: str, token: str = "", passkey: str = "",
-                       lan_url: str = "") -> str:
-    """The websocket URL the agent connects out on: /_register/<code>?params.
+def build_register_url(relay: str, code: str, client_token: str = "",
+                       passkey: str = "", lan_url: str = "") -> str:
+    """The websocket URL the PC connects out on: /_register/<code>?params.
 
-    ``relay`` is like ``wss://mcp.example.com`` (or ws://host:port for tests).
+    ``client_token`` is the token a previous run of this PC received from the
+    relay (hello frame) and memorized — presenting it re-authenticates the
+    machine to its code. ``relay`` is like ``wss://mcp.example.com``.
     """
     relay = (relay or "").rstrip("/")
     params = {"v": "1"}
-    if token:
-        params["token"] = token
+    if client_token:
+        params["client-token"] = client_token
     if passkey:
         params["passkey"] = passkey
     if lan_url:
@@ -188,16 +190,22 @@ async def _serve_frame(dispatch: Callable, ws: Any, frame: dict[str, Any],
         pass  # socket died; the reconnect loop will rebuild
 
 
-async def run_tunnel(app: Any, relay: str, *, host_code: str, token: str = "",
-                     passkey: str = "", lan_url: str = "", req_timeout: float = 3600.0,
+async def run_tunnel(app: Any, relay: str, *, host_code: str,
+                     client_token: str = "", passkey: str = "",
+                     lan_url: str = "", req_timeout: float = 3600.0,
                      forward_url: str = "",
+                     on_client_token: Callable[[str], None] | None = None,
                      on_log: Callable[[str], None] | None = None,
                      forever: bool = True) -> None:
     """Connect out to the relay under ``host_code`` and serve relayed requests.
 
-    ``token`` authenticates the host-code registration at the relay; the MCP
-    bearer token is enforced by the local server the tunnel forwards to, so
-    the access model is byte-identical on LAN and relay paths.
+    Credentials live on the relay: registration is gated by ``passkey`` (if
+    the relay sets one) and ``client_token`` — the token the relay ISSUED for
+    this code and handed back in a hello frame on first registration. The
+    relay enforces that token on every client request, and the PC (via the
+    local server) re-checks the same token end-to-end. ``on_client_token``
+    fires whenever the relay issues/affirms the token, so the caller can
+    persist it and surface it for the agent's config.
 
     With ``forward_url`` (production) the local uvicorn server owns the MCP
     session manager; without it we drive the app's lifespan here — fine for
@@ -209,7 +217,7 @@ async def run_tunnel(app: Any, relay: str, *, host_code: str, token: str = "",
     if err:
         raise ValueError(err)
     log = on_log or (lambda msg: print(f"[tunnel] {msg}", file=sys.stderr))
-    url = build_register_url(relay, host_code, token, passkey, lan_url)
+    url = build_register_url(relay, host_code, client_token, passkey, lan_url)
     dispatch = make_forwarder(forward_url=forward_url, app=app, req_timeout=req_timeout)
 
     import websockets
@@ -226,7 +234,17 @@ async def run_tunnel(app: Any, relay: str, *, host_code: str, token: str = "",
                         frame = json.loads(raw)
                     except (ValueError, TypeError):
                         continue
-                    if frame.get("t") != "req":
+                    kind = frame.get("t")
+                    if kind == "hello" and frame.get("client-token"):
+                        tok = str(frame["client-token"])
+                        log(f"relay client token received ({tok[:6]}…)")
+                        if on_client_token:
+                            try:
+                                on_client_token(tok)
+                            except Exception as e:  # noqa: BLE001
+                                log(f"client-token callback failed: {e}")
+                        continue
+                    if kind != "req":
                         continue
                     t = asyncio.create_task(_serve_frame(dispatch, ws, frame, req_timeout))
                     tasks.add(t)

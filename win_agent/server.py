@@ -344,12 +344,18 @@ streamable-HTTP server entry with the URL and the Authorization header above
 def build_app(token: str | None, audit: AuditLog, host: str, port: int,
               display_host: str | None = None, relay: str = "",
               host_code: str = "", relay_passkey: str = "",
-              req_timeout: float = 3600.0) -> tuple[Any, str]:
+              req_timeout: float = 3600.0,
+              relay_client_token: str = "",
+              on_client_token: Any = None) -> tuple[Any, str]:
     """Build the FastMCP app + auth wrapper. Returns (asgi_app, token).
 
     With ``relay`` set, the returned app additionally runs the outbound tunnel
     client (NAT traversal): the tunnel shares uvicorn's event loop and the same
-    in-process FastMCP app, driven from the ASGI lifespan.
+    in-process FastMCP app, driven from the ASGI lifespan. The relay ISSUES a
+    client token on first registration; ``relay_client_token`` is what a
+    previous run memorized (sent back to re-authenticate), and when the relay
+    issues/affirms a token we hot-swap the local bearer token to the same
+    value, so relay-side and PC-side checks always agree.
     """
     import contextlib
 
@@ -385,6 +391,14 @@ def build_app(token: str | None, audit: AuditLog, host: str, port: int,
         if err:
             raise ValueError(f"--host-code: {err}")
 
+        def _adopt_issued_token(tok: str) -> None:
+            # The relay issued/affirmed the client token for this code: make
+            # the PC-side bearer check accept exactly the same value, then let
+            # the caller persist/copy/notify it.
+            app.authed.token = tok
+            if on_client_token:
+                on_client_token(tok)
+
         @contextlib.asynccontextmanager
         async def lifespan(_):
             task = None
@@ -396,11 +410,13 @@ def build_app(token: str | None, audit: AuditLog, host: str, port: int,
             loopback = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
             async with inner.router.lifespan_context(inner):
                 task = asyncio.create_task(run_tunnel(
-                    inner, relay, host_code=host_code, token=token,
+                    inner, relay, host_code=host_code,
+                    client_token=relay_client_token,
                     passkey=relay_passkey,
                     lan_url=f"http://{display_host or host}:{port}/mcp",
                     req_timeout=req_timeout,
-                    forward_url=f"http://{loopback}:{port}"))
+                    forward_url=f"http://{loopback}:{port}",
+                    on_client_token=_adopt_issued_token))
                 try:
                     yield
                 finally:
@@ -513,21 +529,61 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
 
     audit = AuditLog(log_path)
     display_host = _display_host(host)
+
+    # Relay mode: a previous run's issued client token re-authenticates this
+    # PC to its code; when the relay issues/affirms a token we persist it,
+    # copy the ready-made connect info, and drop a tray notification — that's
+    # the "copy connect command" moment for the agent's config.
+    from . import runtime
+    prev = runtime.read_runtime() or {}
+    prev_client_token = str(prev.get("relay_client_token") or "")
+    relay_url = ""
+    if relay:
+        from .tunnel import relay_http_url
+        relay_url = relay_http_url(relay, host_code)
+
+    def on_client_token(tok: str) -> None:
+        try:
+            runtime.update_relay_token(tok)
+        except Exception:
+            pass
+        info = f"URL:  {relay_url}\nHeader:  Authorization: Bearer {tok}"
+        copied = False
+        try:
+            from .tray import copy_to_clipboard
+            copied = copy_to_clipboard(info)
+        except Exception:
+            pass
+        _safe_print("-" * 64)
+        _safe_print("  Relay client token issued/affirmed — put this in your MCP client:")
+        _safe_print(f"    {relay_url}")
+        _safe_print(f'    Header:  "Authorization: Bearer {tok}"')
+        if copied:
+            _safe_print("  (connect info copied to clipboard)")
+        _safe_print("-" * 64)
+        try:
+            from .tray import notify
+            notify("win-agent relay",
+                   "Client token ready — connect info copied to clipboard.")
+        except Exception:
+            pass
+
     app, token = build_app(token, audit, host, port, display_host,
                            relay=relay, host_code=host_code,
-                           relay_passkey=relay_passkey, req_timeout=req_timeout)
-    relay_url = getattr(getattr(app, "state", None), "relay_url", "")
+                           relay_passkey=relay_passkey, req_timeout=req_timeout,
+                           relay_client_token=prev_client_token,
+                           on_client_token=on_client_token)
+    relay_url = getattr(getattr(app, "state", None), "relay_url", "") or relay_url
     _print_banner(display_host, port, token, log_path, relay_url)
 
     # Persist runtime state so a headless instance can be identified later
     # via 'win-agent info' (recover URL/token without the tray or console).
     try:
-        from . import runtime
         runtime.write_runtime(
             pid=os.getpid(), host=display_host, port=port,
             url=f"http://{display_host}:{port}/mcp", token=token,
             log_path=log_path, tray=bool(want_tray) and sys.platform == "win32",
-            relay_url=relay_url,
+            relay_url=relay_url, relay_client_token=prev_client_token,
         )
     except Exception:
         pass

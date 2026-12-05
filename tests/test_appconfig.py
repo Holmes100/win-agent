@@ -49,5 +49,5 @@ def test_unknown_keys_flagged_normalized():
 def test_all_documented_keys_are_known():
     documented = {"host", "port", "token", "transport", "log", "relay",
                   "host-code", "relay-passkey", "passkey", "req-timeout",
-                  "no-tray", "demo", "hosts-file"}
+                  "no-tray", "demo", "auth-file"}
     assert documented <= appconfig.KNOWN_KEYS

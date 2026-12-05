@@ -157,5 +157,21 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
 def run(host: str, port: int, token: str, audit_path: str,
         on_stop: Callable[[], None]) -> None:
     """Build and run the tray icon. Blocks until the user stops it."""
+    global _active_icon
     icon = build_icon(host, port, token, audit_path, on_stop)
+    _active_icon = icon
     icon.run()
+
+
+_active_icon = None  # set by run(); lets notify() fire balloon tips later
+
+
+def notify(title: str, message: str) -> None:
+    """Best-effort tray balloon; silent no-op when no tray is running."""
+    icon = _active_icon
+    if icon is None:
+        return
+    try:
+        icon.notify(message, title)
+    except Exception:
+        pass

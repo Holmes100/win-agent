@@ -10,7 +10,6 @@ from win_agent.tunnel import (
     filter_request_headers,
     filter_response_headers,
     relay_http_url,
-    sha256_hex,
     validate_host_code,
 )
 from win_agent.relay_server import RelayState, decide_register
@@ -30,10 +29,10 @@ def test_host_code_invalid():
 
 
 def test_register_url_encodes_params():
-    url = build_register_url("wss://mcp.example.com/", "mom-pc", token="t k",
+    url = build_register_url("wss://mcp.example.com/", "mom-pc", client_token="t k",
                              passkey="p k", lan_url="http://192.168.1.5:8765/mcp")
     assert url.startswith("wss://mcp.example.com/_register/mom-pc?")
-    assert "token=t+k" in url and "passkey=p+k" in url          # urlencoded spaces
+    assert "client-token=t+k" in url and "passkey=p+k" in url   # urlencoded spaces
     assert "lan=http%3A%2F%2F192.168.1.5%3A8765%2Fmcp" in url
     assert "v=1" in url
 
@@ -100,54 +99,70 @@ def test_dispatch_asgi_roundtrip():
 # see tests/test_tunnel_e2e.py::test_relayed_request_without_token_is_401).
 
 
-# --- relay registration policy ---
+# --- relay registration policy: relay-issued client tokens ---
 
-def test_register_first_come_claims():
-    ok, _reason, sha = decide_register(None, "tok", passkey_ok=True)
-    assert ok and sha == sha256_hex("tok")
+def _reg(existing, *, passkey_ok=True, passkey_set=True, presented=""):
+    return decide_register(existing, passkey_ok=passkey_ok,
+                           passkey_set=passkey_set, presented_client_token=presented)
+
+
+def test_register_fresh_code_issues_token():
+    ok, reason, tok = _reg(None)
+    assert ok and tok and "issued" in reason
 
 
 def test_register_rejects_bad_passkey():
-    ok, reason, _ = decide_register(None, "tok", passkey_ok=False)
+    ok, reason, _ = _reg(None, passkey_ok=False)
     assert not ok and "passkey" in reason
 
 
-def test_register_tokenless_code_stays_claimable():
-    ok, _r, sha = decide_register({"token_sha256": None}, "newtok", passkey_ok=True)
-    assert ok and sha == sha256_hex("newtok")
-    ok2, _r2, sha2 = decide_register({"token_sha256": None}, "", passkey_ok=True)
-    assert ok2 and sha2 is None  # stays tokenless
+def test_register_reconnect_with_issued_token_keeps_it():
+    _ok, _r, first = _reg(None)
+    ok, reason, tok = _reg({"client_token": first}, presented=first)
+    assert ok and tok == first and "issued" not in reason
 
 
-def test_register_owned_code_requires_same_token():
-    owned = {"token_sha256": sha256_hex("real")}
-    ok, _, _ = decide_register(owned, "real", passkey_ok=True)
-    assert ok
-    ok2, reason2, _ = decide_register(owned, "wrong", passkey_ok=True)
-    assert not ok2 and "different token" in reason2
-    ok3, _, _ = decide_register(owned, "", passkey_ok=True)
-    assert not ok3  # empty token can't take an owned code
+def test_register_wrong_client_token_rejected():
+    _ok, _r, first = _reg(None)
+    ok, reason, _ = _reg({"client_token": first}, presented="wrong-token")
+    assert not ok and "does not match" in reason
 
 
-def test_sha256_hex_stable():
-    assert sha256_hex("a") == sha256_hex("a") and sha256_hex("a") != sha256_hex("b")
+def test_register_passkey_reattach_keeps_stored_token():
+    """Admin re-attach (e.g. reinstalled PC): passkey, no presented token —
+    the STORED token is kept so deployed client configs stay valid."""
+    _ok, _r, first = _reg(None)
+    ok, reason, tok = _reg({"client_token": first}, presented="")
+    assert ok and tok == first and "re-attached" in reason
 
 
-# --- stateless relay (no hosts file anywhere) ---
+def test_register_no_passkey_no_token_cannot_take_code():
+    """Relay runs WITHOUT a passkey: a party that never saw the issued token
+    must not be able to take over a claimed code."""
+    _ok, _r, first = _reg(None)
+    ok, reason, _tok = _reg({"client_token": first}, passkey_set=False, presented="")
+    assert not ok and "taken" in reason
+
+
+def test_register_legacy_record_issues_token():
+    ok, reason, tok = _reg({"lan": "http://x/mcp"})
+    assert ok and tok and "issued" in reason
+
+
+# --- stateless relay (no auth file anywhere) ---
 
 def test_relay_stateless_writes_nothing_and_serves(tmp_path):
-    """Default mode: no --hosts-file -> pure in-memory, zero files written."""
+    """--auth-file "" mode: pure in-memory, zero files written."""
     state = RelayState("", passkey="pk")
     assert state.hosts == {}
 
-    ok, _r, sha = decide_register(None, "tok", passkey_ok=True)
-    assert ok
-    state.hosts["mom-pc"] = {"token_sha256": sha, "lan": ""}
+    ok, _r, tok = _reg(None)
+    assert ok and tok
+    state.hosts["mom-pc"] = {"client_token": tok, "lan": ""}
     state.save()  # must be a silent no-op, not a write
 
-    # ownership + serving still work in memory
-    ok2, _r2, _sha2 = decide_register(state.hosts.get("mom-pc"), "tok", passkey_ok=True)
-    assert ok2
-    assert state.hosts["mom-pc"]["token_sha256"] == sha
+    # the issued token still gates and serves in memory
+    ok2, _r2, tok2 = _reg(state.hosts.get("mom-pc"), presented=tok)
+    assert ok2 and tok2 == tok
     # nothing materialized anywhere under tmp_path
     assert list(tmp_path.iterdir()) == []

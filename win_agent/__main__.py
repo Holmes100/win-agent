@@ -40,10 +40,12 @@ def main(argv: list[str] | None = None) -> None:
                         help="bind host (default 127.0.0.1 — behind Caddy/nginx)")
         ap.add_argument("--port", type=int, default=cfg.get("port", 8790),
                         help="bind port (default 8790)")
-        ap.add_argument("--hosts-file", default=cfg.get("hosts-file", ""),
-                        help="OPTIONAL persistent code->token registry. Without it the "
-                             "relay is stateless — no file written; PCs reconnect and "
-                             "re-claim their codes automatically after a relay restart")
+        ap.add_argument("--auth-file",
+                        default=cfg.get("auth-file", os.path.join(os.path.expanduser("~"), ".win-agent", "relay-auth.json")),
+                        help="where issued client tokens persist (code -> token). Pass "
+                             "empty string \"\" to run fully stateless — tokens then "
+                             "rotate on every relay restart and deployed client configs "
+                             "must be updated")
         ap.add_argument("--passkey",
                         default=os.environ.get("WIN_AGENT_RELAY_PASSKEY")
                         or cfg.get("passkey") or cfg.get("relay-passkey") or "",
@@ -54,7 +56,7 @@ def main(argv: list[str] | None = None) -> None:
                         help="seconds to wait for the agent to answer one request")
         args = ap.parse_args(raw[1:])
         from .relay_server import serve_relay
-        serve_relay(host=args.host, port=args.port, hosts_file=args.hosts_file,
+        serve_relay(host=args.host, port=args.port, auth_file=args.auth_file,
                     passkey=args.passkey, req_timeout=args.req_timeout)
         return
 
