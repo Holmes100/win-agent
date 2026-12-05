@@ -167,6 +167,55 @@ def edge_auth_ok(rec: dict[str, Any] | None, presented: str) -> bool:
     return not client_token and not pc_sha
 
 
+def resolve_code(hosts: dict[str, dict[str, Any]], desired: str,
+                 presented_client_token: str) -> tuple[str, str]:
+    """Map the desired host code to the FINAL code for this machine.
+
+    Returns ``(final_code, mode)``:
+
+    - ``same``: the desired code exists and belongs to this machine (its
+      client token matches) — normal re-registration.
+    - ``fresh``: the desired code is free — first registration.
+    - ``renamed``: the machine presented a client token that owns ANOTHER
+      code — it is renaming; the caller deletes the old entry.
+    - ``suffixed``: the desired code is taken by someone else — the caller
+      assigns the returned, still-free variant (``name-2``, ``-3``, ``-a``…).
+    - ``taken``: suffixes exhausted (practically never) — reject.
+    """
+    existing = hosts.get(desired)
+    if existing is not None:
+        tok = existing.get("client_token") or ""
+        if tok and hmac.compare_digest(tok, presented_client_token or ""):
+            return desired, "same"
+    else:
+        if presented_client_token:
+            for code, rec in hosts.items():
+                other = rec.get("client_token") or ""
+                if other and hmac.compare_digest(other, presented_client_token):
+                    return desired, "renamed"
+        return desired, "fresh"
+    import string
+    base = desired
+    for i in range(2, 100):
+        cand = f"{base}-{i}"
+        if cand not in hosts:
+            return cand, "suffixed"
+    for ch in string.ascii_lowercase:
+        cand = f"{base}-{ch}"
+        if cand not in hosts:
+            return cand, "suffixed"
+    return desired, "taken"
+
+
+def _code_owned_by(hosts: dict[str, dict[str, Any]],
+                   presented_client_token: str) -> str | None:
+    for code, rec in hosts.items():
+        tok = rec.get("client_token") or ""
+        if tok and hmac.compare_digest(tok, presented_client_token or ""):
+            return code
+    return None
+
+
 async def ws_register(websocket: WebSocket) -> None:
     code = websocket.path_params.get("code", "")
     state: RelayState = websocket.app.state.relay
@@ -175,26 +224,48 @@ async def ws_register(websocket: WebSocket) -> None:
             await websocket.close(code=1008, reason="bad host code")
         return
     qp = websocket.query_params
+    presented = qp.get("client-token", "")
+
+    # Resolve the final code: keep / fresh / rename / auto-suffix on collision.
+    final, mode = resolve_code(state.hosts, code, presented)
+    if mode == "taken":
+        with contextlib.suppress(Exception):
+            await websocket.close(code=1008, reason="no free variants of this code")
+        print(f"[relay] rejected '{code}': no free variants")
+        return
+
+    existing = state.hosts.get(final)
     ok, reason, client_token = decide_register(
-        state.hosts.get(code),
+        existing,
         passkey_ok=state.passkey_ok(qp.get("passkey", "")),
         passkey_set=bool(state.passkey),
-        presented_client_token=qp.get("client-token", ""))
+        presented_client_token=presented)
     if not ok:
         with contextlib.suppress(Exception):
             await websocket.close(code=1008, reason=reason)
         print(f"[relay] rejected '{code}': {reason}")
         return
+
+    if mode == "renamed":
+        old_code = _code_owned_by(state.hosts, presented)
+        if old_code and old_code != final:
+            state.hosts.pop(old_code, None)
+            state.save()
+            print(f"[relay] '{old_code}' renamed to '{final}'")
+        client_token = presented  # keep the SAME edge credential across rename
+
     await websocket.accept()
     pc_token_sha = sha256_hex(qp.get("pc-token", "")) if qp.get("pc-token") else ""
-    state.register(code, websocket, client_token, qp.get("lan", ""),
+    state.register(final, websocket, client_token, qp.get("lan", ""),
                    pc_token_sha256=pc_token_sha)
     # Hand the issued client token to the PC — it adopts this as its MCP
-    # bearer token and surfaces it for the agent's config ("copy connect info").
+    # bearer token and surfaces it for the agent's config ("copy connect
+    # info"). The final CODE travels too: on collision the PC may have been
+    # assigned `name-2` and must persist that.
     with contextlib.suppress(Exception):
         await websocket.send_text(json.dumps(
-            {"t": "hello", "code": code, "client-token": client_token}))
-    print(f"[relay] '{code}' connected ({reason})")
+            {"t": "hello", "code": final, "client-token": client_token}))
+    print(f"[relay] '{final}' connected ({mode}: {reason})")
     try:
         while True:
             raw = await websocket.receive_text()
@@ -207,8 +278,8 @@ async def ws_register(websocket: WebSocket) -> None:
     except Exception:
         pass  # disconnect of any kind
     finally:
-        state.unregister(code, websocket)
-        print(f"[relay] '{code}' disconnected")
+        state.unregister(final, websocket)
+        print(f"[relay] '{final}' disconnected")
 
 
 def _request_token_ok(request: Request, expected: str) -> tuple[bool, bool]:

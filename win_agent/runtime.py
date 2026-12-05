@@ -78,6 +78,35 @@ def update_token(token: str) -> None:
         pass
 
 
+def update_host_code(code: str) -> None:
+    """Persist the final host code (the relay may assign name-2 on collision)
+    so later restarts reuse the stable identity."""
+    r = read_runtime()
+    if r is None:
+        return
+    r["host_code"] = code
+    try:
+        with open(RUNTIME_PATH, "w", encoding="utf-8") as f:
+            json.dump(r, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
+def update_no_auth(no_auth: bool) -> None:
+    """Persist the live auth toggle (tray switch) so the next restart starts
+    in the same mode. Consulted only when neither --token nor --no-auth was
+    given explicitly."""
+    r = read_runtime()
+    if r is None:
+        return
+    r["no_auth"] = bool(no_auth)
+    try:
+        with open(RUNTIME_PATH, "w", encoding="utf-8") as f:
+            json.dump(r, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
 def _pid_alive(pid) -> bool:
     try:
         pid = int(pid)

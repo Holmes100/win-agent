@@ -31,7 +31,7 @@ def is_enabled(value_name: str = VALUE_NAME) -> bool:
     return bool(current_command(value_name))
 
 
-def _argv_command_line() -> str:
+def current_launch_command_line() -> str:
     """Rebuild this launch as a quotable command line.
 
     Frozen exe: ``<exe> <args…>``. From source: ``<python> -m win_agent <args…>``
@@ -50,7 +50,7 @@ def enable(args: str | None = None, value_name: str = VALUE_NAME) -> bool:
     """Register autostart with ``args`` (default: this launch's command line)."""
     if sys.platform != "win32":
         return False
-    cmd = _argv_command_line() if args is None else args
+    cmd = current_launch_command_line() if args is None else args
     import winreg
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
         winreg.SetValueEx(k, value_name, 0, winreg.REG_SZ, cmd)

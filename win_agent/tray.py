@@ -147,7 +147,8 @@ def _copy_ctypes(text: str) -> bool:
 
 def build_icon(host: str, port: int, token: str, audit_path: str,
                on_stop: Callable[[], None], connect_info_getter=None,
-               rotate_token_fn=None):
+               rotate_token_fn=None, auth_toggle_fn=None,
+               auth_state_getter=None, setup_fn=None):
     import webbrowser
     from pystray import Icon, Menu, MenuItem
 
@@ -208,23 +209,41 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
 
         items.append(MenuItem("Autostart at logon", _toggle_autostart,
                               checked=_autostart_enabled))
+    if auth_toggle_fn is not None and auth_state_getter is not None:
+        def _auth_enabled():
+            return bool(auth_state_getter())
+
+        def _toggle_auth(icon, item):
+            auth_toggle_fn(not _auth_enabled())
+
+        items.append(MenuItem("Require access token", _toggle_auth,
+                              checked=_auth_enabled))
     if rotate_token_fn is not None:
         def _rotate(icon, item):
             rotate_token_fn()
 
         items.append(MenuItem("Rotate access token (old configs die)", _rotate))
+    if setup_fn is not None:
+        def _setup(icon, item):
+            setup_fn()
+
+        items.append(MenuItem("Setup relay…", _setup))
     menu = Menu(*items, Menu.SEPARATOR, MenuItem("Stop win-agent", _quit))
     return Icon("win-agent", _icon_image(), "win-agent (running)", menu)
 
 
 def run(host: str, port: int, token: str, audit_path: str,
         on_stop: Callable[[], None], connect_info_getter=None,
-        rotate_token_fn=None) -> None:
+        rotate_token_fn=None, auth_toggle_fn=None,
+        auth_state_getter=None, setup_fn=None) -> None:
     """Build and run the tray icon. Blocks until the user stops it."""
     global _active_icon
     icon = build_icon(host, port, token, audit_path, on_stop,
                       connect_info_getter=connect_info_getter,
-                      rotate_token_fn=rotate_token_fn)
+                      rotate_token_fn=rotate_token_fn,
+                      auth_toggle_fn=auth_toggle_fn,
+                      auth_state_getter=auth_state_getter,
+                      setup_fn=setup_fn)
     _active_icon = icon
     icon.run()
 

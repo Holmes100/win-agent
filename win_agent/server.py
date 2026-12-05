@@ -311,6 +311,7 @@ class RootApp:
 
     def __init__(self, mcp_app: Any, token: str, host: str, port: int,
                  display_host: str | None = None) -> None:
+        self.mcp_app = mcp_app  # kept so auth can be toggled live
         self.authed = TokenAuth(mcp_app, token) if token else mcp_app
         self.token = token
         self.host = host
@@ -318,6 +319,11 @@ class RootApp:
         # Address shown on the info page / copied into connect commands (LAN IP,
         # not the 0.0.0.0 bind wildcard).
         self.display_host = display_host or _display_host(host)
+
+    def set_auth(self, token: str | None) -> None:
+        """Live auth toggle: None = open endpoint, a token = require Bearer."""
+        self.authed = TokenAuth(self.mcp_app, token) if token else self.mcp_app
+        self.token = token or ""
 
     async def __call__(self, scope: dict, receive, send) -> None:
         if scope.get("type") == "http":
@@ -353,6 +359,7 @@ def build_app(token: str | None, audit: AuditLog, host: str, port: int,
               req_timeout: float = 3600.0,
               relay_client_token: str = "",
               on_client_token: Any = None,
+              on_code_assigned: Any = None,
               no_auth: bool = False,
               control: dict | None = None) -> tuple[Any, str]:
     """Build the FastMCP app + auth wrapper. Returns (asgi_app, token).
@@ -432,6 +439,7 @@ def build_app(token: str | None, audit: AuditLog, host: str, port: int,
                 req_timeout=req_timeout,
                 forward_url=f"http://{loopback}:{port}",
                 on_client_token=on_client_token,
+                on_code_assigned=on_code_assigned,
                 pc_token=token)
             if control is not None:
                 control["loop"] = asyncio.get_running_loop()
@@ -567,6 +575,10 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
     # reused on every restart (persisted in runtime.json), so client configs
     # survive restarts without a fixed --token. Rotation = tray button,
     # --token, or deleting the runtime file.
+    if not no_auth and not token and prev.get("no_auth"):
+        # the live tray toggle persisted "auth off" — honor it unless the
+        # user explicitly chose a credential this launch
+        no_auth = True
     if not no_auth and not token:
         token = str(prev.get("token") or "") or None
     relay_url = ""
@@ -574,9 +586,10 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
         from .tunnel import relay_http_url
         relay_url = relay_http_url(relay, host_code)
     lan_url = f"http://{display_host or host}:{port}/mcp"
-    # The credential shown to agents: the PC's own access token when one is
-    # set (works on LAN and through the relay), or the relay-issued edge
-    # token when the PC runs --no-auth (relay URL only).
+    # The credential shown to agents: the PC's own access token when
+    # verification is ON (works on LAN and through the relay), or the
+    # relay-issued edge token when the PC runs open (relay URL only).
+    auth_state = {"on": not no_auth}
     current_cred = {"t": token or "", "relay_only": False}
 
     def on_client_token(tok: str) -> None:
@@ -584,9 +597,17 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
             runtime.update_relay_token(tok)
         except Exception:
             pass
-        from .tray import build_connect_info, copy_to_clipboard
-        if no_auth:
+        if not auth_state["on"]:
+            # open PC: the issued token is the relay's edge gate only
             current_cred.update(t=tok, relay_only=True)
+        _announce_connect_info(
+            "Relay client token issued/affirmed — put this in your MCP client:",
+            notify_title="win-agent relay",
+            notify_text="Client token ready — connect info copied to clipboard.")
+
+    def _announce_connect_info(reason: str, notify_title: str = "win-agent",
+                               notify_text: str = "Connect info copied to clipboard.") -> str:
+        from .tray import build_connect_info, copy_to_clipboard, notify
         info = build_connect_info(lan_url, relay_url, current_cred["t"],
                                   relay_only_auth=current_cred["relay_only"])
         copied = False
@@ -595,29 +616,65 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
         except Exception:
             pass
         _safe_print("-" * 64)
-        _safe_print("  Relay client token issued/affirmed — put this in your MCP client:")
+        _safe_print(f"  {reason}")
         for line in info.splitlines():
             _safe_print(f"    {line}")
         if copied:
             _safe_print("  (connect info copied to clipboard)")
         _safe_print("-" * 64)
         try:
-            from .tray import notify
-            notify("win-agent relay",
-                   "Client token ready — connect info copied to clipboard.")
+            notify(notify_title, notify_text)
         except Exception:
             pass
+        return info
 
     app, token = build_app(token, audit, host, port, display_host,
                            relay=relay, host_code=host_code,
                            relay_passkey=relay_passkey, req_timeout=req_timeout,
                            relay_client_token=prev_client_token,
                            on_client_token=on_client_token,
+                           on_code_assigned=on_code_assigned,
                            no_auth=no_auth,
                            control=control)
     if not no_auth:
         current_cred["t"] = token
     root = getattr(getattr(app, "state", None), "root_app", app)
+
+    def relay_setup_and_restart() -> None:
+        """Tray 'Setup relay…': graphical form -> merge into win-agent.json ->
+        spawn a replacement process and exit (it re-reads config on boot)."""
+        from . import appconfig
+        from .setup_dialog import relay_setup_dialog
+        new = relay_setup_dialog({"relay": relay, "host-code": host_code,
+                                  "relay-passkey": relay_passkey})
+        if not new:
+            return
+        path = appconfig.update_config(new)
+        _safe_print(f"[setup] saved {path}; restarting with new settings")
+        import subprocess
+        from .autostart import current_launch_command_line
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        subprocess.Popen(current_launch_command_line(),
+                         creationflags=flags if sys.platform == "win32" else 0)
+        os._exit(0)  # replacement is already running detached
+
+    def _respawn_tunnel(new_pc_token: str) -> None:
+        """Re-register with the relay carrying the new pc-token (updates the
+        edge's registered hash). Runs on uvicorn's loop, from any thread."""
+        if not (relay and control.get("loop")):
+            return
+        from .tunnel import run_tunnel
+
+        def _spawn() -> None:
+            old = control.get("task")
+            if old:
+                old.cancel()
+            kw = dict(control.get("run_tunnel_kwargs") or {})
+            kw["pc_token"] = new_pc_token
+            control["task"] = asyncio.create_task(run_tunnel(**kw))
+
+        control["loop"].call_soon_threadsafe(_spawn)
 
     def rotate_token() -> str:
         """换锁: regenerate the access token. Hot-applies to the running
@@ -627,37 +684,36 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
         root.authed.token = new
         runtime.update_token(new)
         current_cred["t"] = new
-        if relay and control.get("loop"):
-            from .tunnel import run_tunnel
-
-            def _respawn() -> None:
-                old = control.get("task")
-                if old:
-                    old.cancel()
-                kw = dict(control.get("run_tunnel_kwargs") or {})
-                kw["pc_token"] = new
-                control["task"] = asyncio.create_task(run_tunnel(**kw))
-
-            control["loop"].call_soon_threadsafe(_respawn)
-        from .tray import build_connect_info, copy_to_clipboard
-        info = build_connect_info(lan_url, relay_url, new,
-                                  relay_only_auth=current_cred["relay_only"])
-        try:
-            copy_to_clipboard(info)
-        except Exception:
-            pass
-        _safe_print("-" * 64)
-        _safe_print("  Access token ROTATED — old client configs are now invalid:")
-        for line in info.splitlines():
-            _safe_print(f"    {line}")
-        _safe_print("  (new connect info copied to clipboard)")
-        _safe_print("-" * 64)
-        try:
-            from .tray import notify
-            notify("win-agent", "Token rotated — new connect info copied to clipboard.")
-        except Exception:
-            pass
+        _respawn_tunnel(new)
+        info = _announce_connect_info(
+            "Access token ROTATED — old client configs are now invalid:",
+            notify_text="Token rotated — new connect info copied to clipboard.")
         return info
+
+    def set_auth_required(on: bool) -> None:
+        """Tray toggle: live-verify or open the endpoint, then refresh the
+        connect instruction so the agent always sees the current truth."""
+        if on and not current_cred["t"]:
+            # verification demanded but no credential existed: mint one now
+            tok = _new_token()
+            runtime.update_token(tok)
+            current_cred.update(t=tok, relay_only=False)
+        if not on and relay:
+            # open PC: what the relay URL needs is the edge token (if issued)
+            edge = str((runtime.read_runtime() or {}).get("relay_client_token") or "")
+            if edge:
+                current_cred.update(t=edge, relay_only=True)
+        root.set_auth(current_cred["t"] if on else None)
+        auth_state["on"] = on
+        runtime.update_no_auth(not on)
+        if on and relay:
+            _respawn_tunnel(current_cred["t"])  # sync the new pc-token hash
+        _announce_connect_info(
+            "Access-token verification ON — agents need the credential below:"
+            if on else
+            "Access-token verification OFF — the endpoint is open (LAN needs no auth):",
+            notify_text="Verification " + ("ON — connect info copied." if on
+                                           else "OFF — connect info copied."))
     relay_url = getattr(getattr(app, "state", None), "relay_url", "") or relay_url
     _print_banner(display_host, port, token, log_path, relay_url)
 
@@ -718,7 +774,9 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
                  connect_info_getter=lambda: tray.build_connect_info(
                      lan_url, relay_url, current_cred["t"],
                      relay_only_auth=current_cred["relay_only"]),
-                 rotate_token_fn=(None if no_auth else rotate_token))
+                 rotate_token_fn=(rotate_token if auth_state["on"] else None),
+                 auth_toggle_fn=set_auth_required,
+                 auth_state_getter=lambda: auth_state["on"])
                 return  # user stopped via the tray icon
             except Exception as e:
                 _safe_print(f"[tray unavailable ({e}); serving headless until stopped]")
@@ -740,7 +798,9 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
                  connect_info_getter=lambda: tray.build_connect_info(
                      lan_url, relay_url, current_cred["t"],
                      relay_only_auth=current_cred["relay_only"]),
-                 rotate_token_fn=(None if no_auth else rotate_token))
+                 rotate_token_fn=(rotate_token if auth_state["on"] else None),
+                 auth_toggle_fn=set_auth_required,
+                 auth_state_getter=lambda: auth_state["on"])
             return
         except Exception as e:
             _safe_print(f"[tray unavailable ({e}); serving headless until killed]")

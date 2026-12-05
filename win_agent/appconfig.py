@@ -33,7 +33,7 @@ CONFIG_NAME = "win-agent.json"
 KNOWN_KEYS = {
     "host", "port", "token", "transport", "log",
     "relay", "host-code", "relay-passkey", "passkey",
-    "req-timeout", "no-tray", "demo", "auth-file", "autostart",
+    "req-timeout", "no-tray", "demo", "auth-file", "autostart", "no-auth",
 }
 
 
@@ -43,12 +43,29 @@ def _normalize(key: str) -> str:
 
 def config_path() -> str | None:
     """Where the sidecar file would live, if it exists. None = not present."""
+    return config_file() if os.path.isfile(config_file()) else None
+
+
+def config_file() -> str:
+    """The sidecar file path (exists or not): next to the frozen exe, or the
+    CWD when running from source."""
     if getattr(sys, "frozen", False):
         base = os.path.dirname(os.path.abspath(sys.executable))
     else:
         base = os.getcwd()
-    path = os.path.join(base, CONFIG_NAME)
-    return path if os.path.isfile(path) else None
+    return os.path.join(base, CONFIG_NAME)
+
+
+def update_config(values: dict) -> str:
+    """Merge ``values`` into the sidecar config (creating it if needed) and
+    return the path written. Keys are normalized; unknown ones are kept as-is
+    (the loader warns about them)."""
+    path = config_path() or config_file()
+    cur, _ = load_config_from(path)
+    merged = {**cur, **{_normalize(k): v for k, v in values.items()}}
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(merged, f, ensure_ascii=False, indent=2)
+    return path
 
 
 def load_config_from(path: str) -> tuple[dict[str, object], str | None]:

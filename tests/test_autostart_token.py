@@ -65,6 +65,38 @@ def test_new_token_is_random():
     assert _new_token() != _new_token()
 
 
+def test_rootapp_set_auth_live_toggle(tmp_path):
+    """The tray toggle's core: live hot-swap between open and verified."""
+    import tempfile, os
+    d = tempfile.mkdtemp()
+    app, token = build_app("t1", AuditLog(os.path.join(d, "a.jsonl")),
+                           "127.0.0.1", 1, "127.0.0.1")
+    root = getattr(getattr(app, "state", None), "root_app", app)
+
+    def authorized(tok):
+        scope = {"headers": [(b"authorization", f"Bearer {tok}".encode())]}
+        return root.authed._authorized(scope)
+
+    assert authorized("t1")
+    root.set_auth(None)                       # tray: verification OFF
+    assert root.authed is root.mcp_app        # open endpoint: passthrough, no gate
+    root.set_auth("fresh")                    # tray: verification ON
+    assert root.authed is not root.mcp_app    # a TokenAuth gate again
+    assert root.authed.token == "fresh"
+    assert authorized("fresh") and not authorized("t1")
+
+
+def test_update_no_auth_roundtrip(tmp_path, monkeypatch):
+    rt = tmp_path / "runtime.json"
+    monkeypatch.setattr(runtime, "RUNTIME_PATH", str(rt))
+    runtime.write_runtime(pid=1, host="h", port=1, url="u", token="t",
+                          log_path="l", tray=False)
+    runtime.update_no_auth(True)
+    assert runtime.read_runtime()["no_auth"] is True
+    runtime.update_no_auth(False)
+    assert runtime.read_runtime()["no_auth"] is False
+
+
 # --- connect info: relay-only auth marking (--no-auth + relay) ---
 
 def test_connect_info_relay_only_auth_marked():

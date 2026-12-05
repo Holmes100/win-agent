@@ -47,6 +47,25 @@ def validate_host_code(code: str) -> str | None:
     return None
 
 
+def sanitize_host_name(name: str) -> str:
+    """Machine name -> valid host code: lowercase, non-[a-z0-9-] collapsed to
+    '-', trimmed. Falls back to 'pc' + a short hash when nothing survives
+    (e.g. a non-Latin name like 我的电脑)."""
+    import hashlib
+    s = (name or "").strip().lower()
+    out = re.sub(r"[^a-z0-9-]+", "-", s)
+    out = re.sub(r"-{2,}", "-", out).strip("-")
+    if len(out) < 3:
+        out = "pc-" + hashlib.sha1((name or "").encode("utf-8")).hexdigest()[:6]
+    return out[:64]
+
+
+def default_host_code() -> str:
+    """This machine's default host code: its (sanitized) computer name."""
+    import socket
+    return sanitize_host_name(socket.gethostname())
+
+
 def sha256_hex(text: str) -> str:
     import hashlib
     return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
@@ -202,6 +221,7 @@ async def run_tunnel(app: Any, relay: str, *, host_code: str,
                      lan_url: str = "", req_timeout: float = 3600.0,
                      forward_url: str = "",
                      on_client_token: Callable[[str], None] | None = None,
+                     on_code_assigned: Callable[[str], None] | None = None,
                      on_log: Callable[[str], None] | None = None,
                      forever: bool = True) -> None:
     """Connect out to the relay under ``host_code`` and serve relayed requests.
@@ -251,6 +271,15 @@ async def run_tunnel(app: Any, relay: str, *, host_code: str,
                                 on_client_token(tok)
                             except Exception as e:  # noqa: BLE001
                                 log(f"client-token callback failed: {e}")
+                        assigned = str(frame.get("code") or "")
+                        if assigned and assigned != host_code:
+                            # collision: the relay assigned a variant (name-2)
+                            log(f"host code '{host_code}' taken — assigned '{assigned}'")
+                            if on_code_assigned:
+                                try:
+                                    on_code_assigned(assigned)
+                                except Exception as e:  # noqa: BLE001
+                                    log(f"code-assign callback failed: {e}")
                         continue
                     if kind != "req":
                         continue

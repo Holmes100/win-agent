@@ -71,13 +71,15 @@ def _start_relay(tmp_path):
 
 
 def _start_agent(relay_port: int, tmp_path, issued: dict,
-                 pc_token: str | None = PC_TOKEN, no_auth: bool = False):
+                 pc_token: str | None = PC_TOKEN, no_auth: bool = False,
+                 prev_edge: str = ""):
     local_port = _free_port()
     audit = AuditLog(str(tmp_path / f"audit-{local_port}.jsonl"))
     app, _t = build_app(
         pc_token, audit, "127.0.0.1", local_port, "127.0.0.1",
         relay=f"ws://127.0.0.1:{relay_port}", host_code=CODE,
         relay_passkey=PASSKEY, req_timeout=30,
+        relay_client_token=prev_edge,
         on_client_token=lambda tok: issued.update(token=tok),
         no_auth=no_auth)
     server = _run_uvicorn(app, local_port, "/health")
@@ -204,7 +206,8 @@ def test_pc_restart_reuses_issued_edge_token(tmp_path):
         time.sleep(0.5)
 
         issued2: dict = {}
-        agent2, _local2 = _start_agent(relay_port, tmp_path, issued2)
+        agent2, _local2 = _start_agent(relay_port, tmp_path, issued2,
+                                       prev_edge=tok)
         try:
             _wait_connected(relay_port)
             tok2 = _wait_issued(issued2)
