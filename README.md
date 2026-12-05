@@ -100,6 +100,44 @@ Same tools, same audit log — just no network in the loop. (Not available in
 the windowed `.exe` build, which has no stdio pipes — use the HTTP server
 there, or run `py -m win_agent` from source.)
 
+### Relay mode — reach the PC from anywhere (NAT traversal)
+
+For machines you manage long-term (family PCs, your own box on another
+network), win-agent can publish itself through a **relay on a public Ubuntu
+box** under a fixed **host code** — no port-forwarding, no public IP, no
+inbound firewall hole on the PC. The PC makes one **outbound-only** websocket
+to the relay; the relay pipes MCP requests down that tunnel.
+
+```
+agent ──> https://mcp.example.com/host/mom-pc/mcp ──> relay (Ubuntu VPS)
+                                                          │ outbound wss (PC dialed out)
+                                                          ▼
+                                                     win-agent on the PC
+```
+
+```powershell
+# On the Windows PC (host code is permanent; use a fixed --token):
+win-agent.exe --relay wss://mcp.example.com --host-code mom-pc --token MYSECRET
+```
+
+```bash
+# From any agent, anywhere — LAN or internet, same command:
+claude mcp add --transport http win-agent-mom-pc \
+  https://mcp.example.com/host/mom-pc/mcp \
+  --header "Authorization: Bearer MYSECRET"
+```
+
+The token semantics are **identical LAN vs relay**: the relay forwards
+`Authorization` untouched, so the MCP bearer token still gates access (set a
+fixed one, or skip it — your choice, either way works on both paths). When the
+agent client is on the same LAN, `GET /host/<code>/info` reports the machine's
+direct LAN URL — try that first for speed; the relay URL always works.
+
+Setting up the relay side is one service + one Caddy line — full walkthrough in
+[`deploy/README.md`](deploy/README.md). The relay requires its own passkey for
+registrations (so strangers can't squat codes on your VPS) and keeps
+code→token ownership in `~/.win-agent/relay-hosts.json` across restarts.
+
 ## Connectivity & security software (if the agent can't connect)
 
 The server listens on `0.0.0.0:8765`, but several things on a real Windows box
@@ -185,7 +223,9 @@ PowerShell/cmd. Use it when no curated tool fits.
 ## Safety model (intentionally light)
 
 - One-time bearer token gates `/mcp` (header **or** `?token=` for browsers);
-  in stdio mode nothing is exposed over the network at all.
+  in stdio mode nothing is exposed over the network at all; in relay mode the
+  PC only dials OUT (no inbound port) and the same bearer token applies
+  end-to-end, plus the relay's own registration passkey/ownership.
 - **No per-action approval** — the server trusts its authenticated caller.
 - Every write + `run_command` is appended to `~/.win-agent/audit.jsonl`
   (timestamp, tool, exact command, args, result).
@@ -200,7 +240,7 @@ On a non-Windows dev box, unit tests run with mocked PowerShell output:
 
 ```bash
 python -m pip install -e ".[dev]"
-python -m pytest            # 61 tests, all pure-logic + server assembly
+python -m pytest            # 75 tests, all pure-logic + server assembly + relay/tunnel e2e
 ```
 
 Smoke-test the server locally with canned data:
@@ -219,6 +259,8 @@ PowerShell/CIM tools return the canned `DemoBackend` outputs.
 win_agent/
   powershell.py   run_command()/run_ps() — injectable backend (tests/demo)
   server.py       FastMCP + pure-ASGI bearer-token middleware + uvicorn; serve_stdio() for local mode
+  tunnel.py       outbound tunnel client (--relay): publish this PC via a public relay
+  relay_server.py the relay itself (`win-agent relay` on an Ubuntu VPS; see deploy/)
   audit.py        append-only JSONL audit log
   tools/          one module per concern; each parse_* is a pure function
     events.py     BugCheck / app-crash / error parsing
@@ -229,6 +271,7 @@ win_agent/
     storage.py    disk-usage scan, WinSxS analyze/clean, recycle bin
     wupdate.py    update history + update-component reset
     ...
+deploy/           systemd unit + Caddyfile for the public relay
 ```
 
 ## Build a single Windows `.exe`

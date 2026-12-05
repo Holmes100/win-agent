@@ -1,0 +1,9 @@
+# win-agent relay — Caddyfile. Auto-HTTPS via Let's Encrypt.
+#   sudo cp deploy/Caddyfile.example /etc/caddy/Caddyfile
+#   # fix the domain, then: sudo systemctl reload caddy
+
+mcp.example.com {
+	# MCP clients + agent registrations, forwarded to the relay.
+	# Websockets need no extra directives in Caddy 2.
+	reverse_proxy 127.0.0.1:8790
+}

@@ -1,0 +1,26 @@
+# win-agent relay — systemd unit for a public Ubuntu VPS.
+#   sudo cp deploy/win-agent-relay.service /etc/systemd/system/
+#   # EDIT: set a --passkey (anyone without it cannot register host codes)
+#   sudo systemctl daemon-reload && sudo systemctl enable --now win-agent-relay
+
+[Unit]
+Description=win-agent MCP relay (NAT-traversal forwarder)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Replace 'youruser' with the user that has win-agent installed.
+User=youruser
+# CHANGE THE PASSKEY. --host stays 127.0.0.1 because Caddy terminates TLS and
+# proxies to this port (see deploy/Caddyfile.example).
+ExecStart=/usr/bin/python3 -m win_agent relay \
+    --host 127.0.0.1 \
+    --port 8790 \
+    --passkey CHANGE-ME \
+    --req-timeout 3600
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
