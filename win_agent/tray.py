@@ -194,7 +194,8 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
         MenuItem("Show audit log", _show_audit),
     ]
     if sys.platform == "win32":
-        def _autostart_enabled():
+        def _autostart_enabled(*_args):
+            # pystray calls checked= with the menu item as argument
             from . import autostart
             return autostart.is_enabled()
 
