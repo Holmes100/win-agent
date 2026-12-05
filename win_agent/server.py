@@ -571,6 +571,17 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
     prev = runtime.read_runtime() or {}
     control = {}  # tunnel task/loop handles — lets rotate_token respawn it
     prev_client_token = str(prev.get("relay_client_token") or "")
+    host_code_holder = {"v": host_code}
+    # Host-code identity: explicit --host-code/config wins, then the code the
+    # relay assigned last time (collision suffix), then the machine name.
+    if relay and not host_code:
+        host_code = str(prev.get("host_code") or "")
+        host_code_holder["v"] = host_code
+    if relay and not host_code:
+        from .tunnel import default_host_code
+        host_code = default_host_code()
+        host_code_holder["v"] = host_code
+        _safe_print(f"[relay] no host code configured — using machine name '{host_code}'")
     # Token persistence: an unspecified token is generated ONCE and then
     # reused on every restart (persisted in runtime.json), so client configs
     # survive restarts without a fixed --token. Rotation = tray button,
