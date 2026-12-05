@@ -7,6 +7,7 @@ to. We wrap FastMCP's streamable-http ASGI app in a tiny token-auth middleware
 
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 import sys
@@ -218,7 +219,8 @@ def _message_box(text: str, title: str = "win-agent", flags: int = 0x40) -> None
 
 
 def _show_status_popup(host: str, port: int, token: str, stopped_previous: bool,
-                       has_tray: bool, stop: Callable[[], None], note: str = "") -> None:
+                       has_tray: bool, stop: Callable[[], None], note: str = "",
+                       relay_url: str = "") -> None:
     """Status popup for a windowed launch. With ``has_tray`` it is a dismissible splash;
     without, it is persistent and clicking OK stops the server (the popup is the only UI
     in the no-tray case)."""
@@ -232,7 +234,10 @@ def _show_status_popup(host: str, port: int, token: str, stopped_previous: bool,
         lines.append("(stopped a previous instance and restarted.)")
     if note:
         lines.append(note)
-    lines += ["", f"URL:   http://{host}:{port}/mcp", f"Token: {token}"]
+    lines += ["", f"URL:   http://{host}:{port}/mcp"]
+    if relay_url:
+        lines.append(f"Relay: {relay_url}")
+    lines += [f"Token: {token}"]
     if copied:
         lines += ["", "Connect command copied to clipboard — paste into Claude Code."]
     if has_tray:
@@ -336,8 +341,17 @@ class RootApp:
 
 
 def build_app(token: str | None, audit: AuditLog, host: str, port: int,
-              display_host: str | None = None) -> tuple[Any, str]:
-    """Build the FastMCP app + auth wrapper. Returns (asgi_app, token)."""
+              display_host: str | None = None, relay: str = "",
+              host_code: str = "", relay_passkey: str = "",
+              req_timeout: float = 3600.0) -> tuple[Any, str]:
+    """Build the FastMCP app + auth wrapper. Returns (asgi_app, token).
+
+    With ``relay`` set, the returned app additionally runs the outbound tunnel
+    client (NAT traversal): the tunnel shares uvicorn's event loop and the same
+    in-process FastMCP app, driven from the ASGI lifespan.
+    """
+    import contextlib
+
     from mcp.server.fastmcp import FastMCP
     from mcp.server.transport_security import TransportSecuritySettings
 
@@ -345,13 +359,57 @@ def build_app(token: str | None, audit: AuditLog, host: str, port: int,
     # so disable the SDK's DNS-rebinding Host check. Left on, it defaults to
     # localhost-only and returns 421 "Invalid Host header" to any LAN/remote
     # client — defeating the whole point of the tool.
+    #
+    # json_response=True: answer POSTs with plain JSON instead of SSE streams —
+    # spec-compliant for clients, friendlier to proxies, and required for the
+    # relay tunnel (its dispatch buffers whole responses; an SSE stream never
+    # "ends" and would 504 every request).
     mcp = FastMCP(
         "win-agent",
+        json_response=True,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
     register_all(mcp, audit)
     token = token or _new_token()
-    app = RootApp(get_mcp_app(mcp), token, host, port, display_host)
+    inner = get_mcp_app(mcp)
+    app = RootApp(inner, token, host, port, display_host)
+
+    if relay:
+        from starlette.applications import Starlette
+        from starlette.routing import Mount
+
+        from .tunnel import relay_http_url, run_tunnel, validate_host_code
+
+        err = validate_host_code(host_code)
+        if err:
+            raise ValueError(f"--host-code: {err}")
+
+        @contextlib.asynccontextmanager
+        async def lifespan(_):
+            task = None
+            # Drive the FastMCP session manager lifespan ourselves, then keep
+            # the outbound tunnel running on this same loop. The tunnel proxies
+            # to the local uvicorn listener so relayed requests traverse the
+            # FULL official stack (session manager + TokenAuth) — byte-identical
+            # semantics to a LAN request, including the bearer-token gate.
+            loopback = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+            async with inner.router.lifespan_context(inner):
+                task = asyncio.create_task(run_tunnel(
+                    inner, relay, host_code=host_code, token=token,
+                    passkey=relay_passkey,
+                    lan_url=f"http://{display_host or host}:{port}/mcp",
+                    req_timeout=req_timeout,
+                    forward_url=f"http://{loopback}:{port}"))
+                try:
+                    yield
+                finally:
+                    if task:
+                        task.cancel()
+
+        relay_url = relay_http_url(relay, host_code)
+        wrapped = Starlette(routes=[Mount("/", app=app)], lifespan=lifespan)
+        wrapped.state.relay_url = relay_url
+        return wrapped, token
     return app, token
 
 
@@ -362,15 +420,21 @@ def _safe_print(*args, **kwargs) -> None:
         pass
 
 
-def _print_banner(host: str, port: int, token: str, log_path: str) -> None:
+def _print_banner(host: str, port: int, token: str, log_path: str,
+                  relay_url: str = "") -> None:
     _safe_print("=" * 64)
     _safe_print("  win-agent MCP server")
     _safe_print(f"  URL:   http://{host}:{port}/mcp")
+    if relay_url:
+        _safe_print(f"  Relay: {relay_url}")
     _safe_print(f"  Token: {token}")
     _safe_print(f"  Audit: {log_path}")
     _safe_print("-" * 64)
-    _safe_print('  Claude Code:  claude mcp add --transport http win-agent '
+    _safe_print('  Claude Code (LAN):  claude mcp add --transport http win-agent '
                 f'http://{host}:{port}/mcp --header "Authorization: Bearer {token}"')
+    if relay_url:
+        _safe_print('  Claude Code (anywhere): claude mcp add --transport http win-agent-relay '
+                    f'{relay_url} --header "Authorization: Bearer {token}"')
     _safe_print("  Stop via the tray icon (or Ctrl+C). Use once, then discard.")
     _safe_print("  Recover this URL/token later with: win-agent info")
     _safe_print("=" * 64)
@@ -404,7 +468,8 @@ def serve_stdio(log_path: str | None = None) -> None:
 
 def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
           log_path: str | None = None, want_tray: bool = False,
-          windowed: bool = False) -> None:
+          windowed: bool = False, relay: str = "", host_code: str = "",
+          relay_passkey: str = "", req_timeout: float = 3600.0) -> None:
     import os
     import threading
     import time
@@ -448,8 +513,11 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
 
     audit = AuditLog(log_path)
     display_host = _display_host(host)
-    app, token = build_app(token, audit, host, port, display_host)
-    _print_banner(display_host, port, token, log_path)
+    app, token = build_app(token, audit, host, port, display_host,
+                           relay=relay, host_code=host_code,
+                           relay_passkey=relay_passkey, req_timeout=req_timeout)
+    relay_url = getattr(getattr(app, "state", None), "relay_url", "")
+    _print_banner(display_host, port, token, log_path, relay_url)
 
     # Persist runtime state so a headless instance can be identified later
     # via 'win-agent info' (recover URL/token without the tray or console).
@@ -459,6 +527,7 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
             pid=os.getpid(), host=display_host, port=port,
             url=f"http://{display_host}:{port}/mcp", token=token,
             log_path=log_path, tray=bool(want_tray) and sys.platform == "win32",
+            relay_url=relay_url,
         )
     except Exception:
         pass
@@ -500,7 +569,7 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
                 threading.Thread(
                     target=_show_status_popup,
                     args=(display_host, port, token, stopped_previous, True, stop),
-                    kwargs={"note": port_note},
+                    kwargs={"note": port_note, "relay_url": relay_url},
                     daemon=True,
                 ).start()
             try:
@@ -510,7 +579,8 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
                 _safe_print(f"[tray unavailable ({e}); serving headless until stopped]")
         elif interactive:
             # No tray, but we have a desktop: the popup IS the UI. Clicking OK stops & exits.
-            _show_status_popup(display_host, port, token, stopped_previous, False, stop, note=port_note)
+            _show_status_popup(display_host, port, token, stopped_previous, False, stop,
+                               note=port_note, relay_url=relay_url)
         # headless hold (no tray, or tray failed, or non-interactive): block until stopped.
         while not server.should_exit:
             time.sleep(0.5)

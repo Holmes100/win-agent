@@ -16,6 +16,31 @@ def main(argv: list[str] | None = None) -> None:
         print_runtime_info()
         return
 
+    # Subcommand: `win-agent relay` — the public forwarder (run on an Ubuntu VPS).
+    if raw and raw[0] == "relay":
+        ap = argparse.ArgumentParser(
+            prog="win-agent relay",
+            description="Relay server: forward MCP traffic to win-agent machines "
+                        "connected out under a fixed host code. Put Caddy/nginx in "
+                        "front for TLS (see deploy/ in the repo).",
+        )
+        ap.add_argument("--host", default="127.0.0.1",
+                        help="bind host (default 127.0.0.1 — behind Caddy/nginx)")
+        ap.add_argument("--port", type=int, default=8790, help="bind port (default 8790)")
+        ap.add_argument("--hosts-file",
+                        default=os.path.join(os.path.expanduser("~"), ".win-agent", "relay-hosts.json"),
+                        help="persistent code->token registry (host codes survive restarts)")
+        ap.add_argument("--passkey", default=os.environ.get("WIN_AGENT_RELAY_PASSKEY", ""),
+                        help="require this passkey for registrations "
+                             "(WIN_AGENT_RELAY_PASSKEY env works too)")
+        ap.add_argument("--req-timeout", type=float, default=3600.0,
+                        help="seconds to wait for the agent to answer one request")
+        args = ap.parse_args(raw[1:])
+        from .relay_server import serve_relay
+        serve_relay(host=args.host, port=args.port, hosts_file=args.hosts_file,
+                    passkey=args.passkey, req_timeout=args.req_timeout)
+        return
+
     parser = argparse.ArgumentParser(
         prog="win-agent",
         description="Remote MCP tool server for debugging a Windows PC. "
@@ -29,6 +54,19 @@ def main(argv: list[str] | None = None) -> None:
                              "works with the network down)")
     parser.add_argument("--token", default=os.environ.get("WIN_AGENT_TOKEN", ""),
                         help="auth token (default: random, printed/shown at startup)")
+    parser.add_argument("--relay", default="",
+                        help="publish this machine through a public relay for NAT traversal "
+                             "(wss://relay.example.com); requires --host-code. The relay "
+                             "forwards /host/<code>/mcp to this PC over an outbound-only "
+                             "websocket; the MCP token still applies end-to-end")
+    parser.add_argument("--host-code", default="",
+                        help="fixed identity at the relay (e.g. mom-pc); lowercase letters/"
+                             "digits/hyphens. Re-registering requires the same --token, so "
+                             "use a fixed token when relaying")
+    parser.add_argument("--relay-passkey", default=os.environ.get("WIN_AGENT_RELAY_PASSKEY", ""),
+                        help="relay registration passkey, if the relay requires one")
+    parser.add_argument("--req-timeout", type=float, default=3600.0,
+                        help="max seconds one relayed MCP request may take (run_sfc is slow)")
     parser.add_argument("--log", default=os.path.join(os.path.expanduser("~"), ".win-agent", "audit.jsonl"),
                         help="audit log path")
     parser.add_argument("--demo", action="store_true",
@@ -54,6 +92,21 @@ def main(argv: list[str] | None = None) -> None:
         set_backend(DemoBackend())
         print("[demo] using canned outputs — NOT real Windows data.\n")
 
+    if args.relay and not args.host_code:
+        parser.error("--relay requires --host-code (the fixed name agents will use, "
+                     "e.g. --host-code mom-pc)")
+    if args.host_code and not args.relay:
+        parser.error("--host-code requires --relay")
+    if args.relay:
+        from .tunnel import validate_host_code
+        err = validate_host_code(args.host_code)
+        if err:
+            parser.error(f"--host-code: {err}")
+        if not args.token:
+            print("NOTE: no --token set — a random one is generated each launch. For a "
+                  "fixed host code behind a relay, set a fixed --token so the code stays "
+                  "re-registerable after restarts.\n", file=sys.stderr)
+
     if sys.platform != "win32" and not args.demo:
         print("WARNING: not running on Windows. PowerShell/CIM tools will likely fail.\n"
               "         Use --demo to run with canned outputs for smoke-testing.\n",
@@ -73,7 +126,9 @@ def main(argv: list[str] | None = None) -> None:
     from .server import serve
     want_tray = (not args.no_tray) and (not args.demo)
     serve(host=args.host, port=args.port, token=args.token or None,
-          log_path=args.log, want_tray=want_tray, windowed=windowed)
+          log_path=args.log, want_tray=want_tray, windowed=windowed,
+          relay=args.relay, host_code=args.host_code,
+          relay_passkey=args.relay_passkey, req_timeout=args.req_timeout)
 
 
 if __name__ == "__main__":

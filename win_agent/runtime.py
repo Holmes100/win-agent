@@ -17,7 +17,7 @@ RUNTIME_PATH = os.path.join(os.path.expanduser("~"), ".win-agent", "runtime.json
 
 
 def write_runtime(*, pid: int, host: str, port: int, url: str, token: str,
-                  log_path: str, tray: bool) -> None:
+                  log_path: str, tray: bool, relay_url: str = "") -> None:
     try:
         os.makedirs(os.path.dirname(RUNTIME_PATH), exist_ok=True)
         data = {
@@ -31,6 +31,8 @@ def write_runtime(*, pid: int, host: str, port: int, url: str, token: str,
             "tray": tray,
             "platform": sys.platform,
         }
+        if relay_url:
+            data["relay_url"] = relay_url
         with open(RUNTIME_PATH, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
     except Exception:
