@@ -8,10 +8,14 @@ from . import (
     fixes,
     minidump_tool,
     network,
+    network_repair,
     performance,
+    restore,
     services,
     startup,
+    storage,
     system_info,
+    wupdate,
 )
 from . import _state
 
@@ -21,9 +25,13 @@ _MODULES = [
     minidump_tool,
     performance,
     network,
+    network_repair,
     services,
     startup,
     fixes,
+    restore,
+    storage,
+    wupdate,
     command,
 ]
 
