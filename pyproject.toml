@@ -16,6 +16,8 @@ dependencies = [
     "starlette",
     "psutil",
     "minidump",
+    "websockets>=12",  # outbound tunnel client (NAT traversal via relay)
+    "httpx",           # tunnel forwards relayed requests to the local server
     "pywin32 ; sys_platform == 'win32'",
     "pystray ; sys_platform == 'win32'",
     "pillow ; sys_platform == 'win32'",

@@ -19,7 +19,7 @@ datas, binaries, hiddenimports = [], [], []
 for pkg in ["mcp", "starlette", "sse_starlette", "uvicorn", "uvicorn.logging",
             "python_multipart", "pydantic", "pydantic_core", "httpx_sse", "anyio",
             "httpx", "httpcore", "h11", "sniffio", "certifi", "idna",
-            "pystray", "PIL"]:
+            "pystray", "PIL", "websockets"]:
     try:
         d, b, h = collect_all(pkg)
         datas += d
