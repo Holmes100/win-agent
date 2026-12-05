@@ -18,23 +18,39 @@ def main(argv: list[str] | None = None) -> None:
 
     # Subcommand: `win-agent relay` — the public forwarder (run on an Ubuntu VPS).
     if raw and raw[0] == "relay":
+        from . import appconfig
+        cfg, cfg_err = appconfig.load_config()
+        if cfg_err:
+            print(f"ERROR: {cfg_err}", file=sys.stderr)
+            sys.exit(2)
+        if cfg:
+            unknown = appconfig.unknown_keys(cfg)
+            if unknown:
+                print(f"WARNING: {appconfig.CONFIG_NAME}: ignoring unknown key(s): "
+                      f"{', '.join(unknown)}", file=sys.stderr)
+            print(f"[config] using {appconfig.CONFIG_NAME}: {', '.join(sorted(cfg))}")
+
         ap = argparse.ArgumentParser(
             prog="win-agent relay",
             description="Relay server: forward MCP traffic to win-agent machines "
                         "connected out under a fixed host code. Put Caddy/nginx in "
                         "front for TLS (see deploy/ in the repo).",
         )
-        ap.add_argument("--host", default="127.0.0.1",
+        ap.add_argument("--host", default=cfg.get("host", "127.0.0.1"),
                         help="bind host (default 127.0.0.1 — behind Caddy/nginx)")
-        ap.add_argument("--port", type=int, default=8790, help="bind port (default 8790)")
-        ap.add_argument("--hosts-file", default="",
+        ap.add_argument("--port", type=int, default=cfg.get("port", 8790),
+                        help="bind port (default 8790)")
+        ap.add_argument("--hosts-file", default=cfg.get("hosts-file", ""),
                         help="OPTIONAL persistent code->token registry. Without it the "
                              "relay is stateless — no file written; PCs reconnect and "
                              "re-claim their codes automatically after a relay restart")
-        ap.add_argument("--passkey", default=os.environ.get("WIN_AGENT_RELAY_PASSKEY", ""),
+        ap.add_argument("--passkey",
+                        default=os.environ.get("WIN_AGENT_RELAY_PASSKEY")
+                        or cfg.get("passkey") or cfg.get("relay-passkey") or "",
                         help="require this passkey for registrations "
                              "(WIN_AGENT_RELAY_PASSKEY env works too)")
-        ap.add_argument("--req-timeout", type=float, default=3600.0,
+        ap.add_argument("--req-timeout", type=float,
+                        default=cfg.get("req-timeout", 3600.0),
                         help="seconds to wait for the agent to answer one request")
         args = ap.parse_args(raw[1:])
         from .relay_server import serve_relay
@@ -42,37 +58,59 @@ def main(argv: list[str] | None = None) -> None:
                     passkey=args.passkey, req_timeout=args.req_timeout)
         return
 
+    # Optional sidecar config (win-agent.json next to the exe / in CWD) —
+    # supplies DEFAULTS; explicit CLI flags and env vars still win.
+    from . import appconfig
+    cfg, cfg_err = appconfig.load_config()
+    if cfg_err:
+        print(f"ERROR: {cfg_err}", file=sys.stderr)
+        sys.exit(2)
+    if cfg:
+        unknown = appconfig.unknown_keys(cfg)
+        if unknown:
+            print(f"WARNING: {appconfig.CONFIG_NAME}: ignoring unknown key(s): "
+                  f"{', '.join(unknown)}", file=sys.stderr)
+        print(f"[config] using {appconfig.CONFIG_NAME}: {', '.join(sorted(cfg))}")
+
     parser = argparse.ArgumentParser(
         prog="win-agent",
         description="Remote MCP tool server for debugging a Windows PC. "
                     "Point any MCP client at it, debug, then stop.",
     )
-    parser.add_argument("--host", default="0.0.0.0", help="bind host (default 0.0.0.0)")
-    parser.add_argument("--port", type=int, default=8765, help="bind port (default 8765)")
-    parser.add_argument("--transport", choices=("http", "stdio"), default="http",
+    parser.add_argument("--host", default=cfg.get("host", "0.0.0.0"),
+                        help="bind host (default 0.0.0.0)")
+    parser.add_argument("--port", type=int, default=cfg.get("port", 8765),
+                        help="bind port (default 8765)")
+    parser.add_argument("--transport", choices=("http", "stdio"),
+                        default=cfg.get("transport", "http"),
                         help="http = remote MCP endpoint (default); stdio = local mode, "
                              "the MCP client spawns win-agent as a subprocess (no token/port, "
                              "works with the network down)")
-    parser.add_argument("--token", default=os.environ.get("WIN_AGENT_TOKEN", ""),
+    parser.add_argument("--token",
+                        default=os.environ.get("WIN_AGENT_TOKEN") or cfg.get("token", ""),
                         help="auth token (default: random, printed/shown at startup)")
-    parser.add_argument("--relay", default="",
+    parser.add_argument("--relay", default=cfg.get("relay", ""),
                         help="publish this machine through a public relay for NAT traversal "
                              "(wss://relay.example.com); requires --host-code. The relay "
                              "forwards /host/<code>/mcp to this PC over an outbound-only "
                              "websocket; the MCP token still applies end-to-end")
-    parser.add_argument("--host-code", default="",
+    parser.add_argument("--host-code", default=cfg.get("host-code", ""),
                         help="fixed identity at the relay (e.g. mom-pc); lowercase letters/"
                              "digits/hyphens. Re-registering requires the same --token, so "
                              "use a fixed token when relaying")
-    parser.add_argument("--relay-passkey", default=os.environ.get("WIN_AGENT_RELAY_PASSKEY", ""),
+    parser.add_argument("--relay-passkey",
+                        default=os.environ.get("WIN_AGENT_RELAY_PASSKEY")
+                        or cfg.get("relay-passkey", ""),
                         help="relay registration passkey, if the relay requires one")
-    parser.add_argument("--req-timeout", type=float, default=3600.0,
+    parser.add_argument("--req-timeout", type=float,
+                        default=cfg.get("req-timeout", 3600.0),
                         help="max seconds one relayed MCP request may take (run_sfc is slow)")
-    parser.add_argument("--log", default=os.path.join(os.path.expanduser("~"), ".win-agent", "audit.jsonl"),
+    parser.add_argument("--log",
+                        default=cfg.get("log", os.path.join(os.path.expanduser("~"), ".win-agent", "audit.jsonl")),
                         help="audit log path")
-    parser.add_argument("--demo", action="store_true",
+    parser.add_argument("--demo", action="store_true", default=bool(cfg.get("demo", False)),
                         help="canned fake outputs (for dev/smoke-testing on non-Windows)")
-    parser.add_argument("--no-tray", action="store_true",
+    parser.add_argument("--no-tray", action="store_true", default=bool(cfg.get("no-tray", False)),
                         help="don't show the system-tray icon (Windows); run headless")
     args = parser.parse_args(raw)
 

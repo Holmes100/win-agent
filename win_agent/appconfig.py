@@ -1,0 +1,79 @@
+"""Optional sidecar config: ``win-agent.json`` next to the executable.
+
+Zero-file by default — the exe never creates this file and runs fine without
+it. If a ``win-agent.json`` sits in the same directory as the frozen exe (or
+in the CWD when running from source), it supplies DEFAULTS for the CLI flags:
+
+    {
+      "host": "0.0.0.0", "port": 8765, "transport": "http",
+      "token": "...", "log": "...",
+      "relay": "wss://mcp.example.com", "host-code": "mom-pc",
+      "relay-passkey": "...", "req-timeout": 3600.0,
+      "no-tray": true, "demo": false,
+      "hosts-file": ""          // relay side only
+    }
+
+Precedence: explicit CLI flag > environment variable > this file > built-in
+default. Unknown keys are warned about (typo protection); a broken JSON file
+is a hard error — silently ignoring a misconfigured token/relay would start a
+server you can't reach. Underscores are accepted in key names (``host_code``
+== ``host-code``).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+CONFIG_NAME = "win-agent.json"
+
+# Every key this file understands. Relay-side keys included so one file can
+# configure either side; keys are matched with '_' treated as '-'.
+KNOWN_KEYS = {
+    "host", "port", "token", "transport", "log",
+    "relay", "host-code", "relay-passkey", "passkey",
+    "req-timeout", "no-tray", "demo", "hosts-file",
+}
+
+
+def _normalize(key: str) -> str:
+    return str(key).replace("_", "-").strip().lower()
+
+
+def config_path() -> str | None:
+    """Where the sidecar file would live, if it exists. None = not present."""
+    if getattr(sys, "frozen", False):
+        base = os.path.dirname(os.path.abspath(sys.executable))
+    else:
+        base = os.getcwd()
+    path = os.path.join(base, CONFIG_NAME)
+    return path if os.path.isfile(path) else None
+
+
+def load_config_from(path: str) -> tuple[dict[str, object], str | None]:
+    """Parse one config file. Returns (cfg, error) — error is None on success."""
+    try:
+        # utf-8-sig: tolerate the BOM Notepad likes to add on Windows.
+        with open(path, "r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}, None
+    except Exception as e:
+        return {}, f"{path}: cannot read config ({e})"
+    if not isinstance(data, dict):
+        return {}, f"{path}: top level must be a JSON object, got {type(data).__name__}"
+    return {_normalize(k): v for k, v in data.items()}, None
+
+
+def load_config() -> tuple[dict[str, object], str | None]:
+    """Load the sidecar config if present; ({}, None) when absent."""
+    path = config_path()
+    if not path:
+        return {}, None
+    return load_config_from(path)
+
+
+def unknown_keys(cfg: dict[str, object]) -> list[str]:
+    """Keys in ``cfg`` that don't map to anything win-agent understands."""
+    return [k for k in cfg if _normalize(k) not in KNOWN_KEYS]

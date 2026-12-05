@@ -152,20 +152,40 @@ restart, each PC's tunnel reconnects automatically (seconds) and re-claims its
 code. Pass `--hosts-file` only if you want ownership to survive restarts even
 while a PC is offline.
 
-### No config files, anywhere
+### Configuration: flags first, zero files by default
 
-Everything on the PC side is **command-line flags only** — one exe, no INI/YAML/
-registry settings. For autostart, use a shortcut or a scheduled task with the
-flags baked in, e.g. at logon (run once, elevated if you want repair tools to
-work):
+Everything is command-line flags — the exe never writes configuration anywhere.
+When flags get repetitive (autostart, several machines), two opt-in carriers,
+both living **outside** the exe:
+
+1. **Environment variables** — `WIN_AGENT_TOKEN`, `WIN_AGENT_RELAY_PASSKEY`.
+2. **Optional sidecar file** — a `win-agent.json` **next to the exe** (in the
+   CWD when running from source) supplying defaults for every flag:
+
+   ```json
+   {
+     "relay": "wss://mcp.example.com",
+     "host-code": "mom-pc",
+     "token": "MYSECRET",
+     "no-tray": true
+   }
+   ```
+
+   Precedence: **explicit flag > env var > sidecar file > built-in default**.
+   Unknown keys are warned about (typo protection); broken JSON is a hard
+   error — silently ignoring a misconfigured token would start a server you
+   can't reach. Underscores work too (`host_code` == `host-code`). Delete the
+   file and you're back to the pure zero-file state. The relay on Ubuntu reads
+   the same file (`passkey`, `port`, `hosts-file`, …).
+
+The only files win-agent ever *writes* are its own logs/state (audit trail,
+runtime info) — never configuration. For autostart, a shortcut or scheduled
+task with flags still works exactly the same:
 
 ```powershell
 schtasks /Create /TN "win-agent relay" /SC ONLOGON /RL HIGHEST /F ^
-  /TR "C:\path\win-agent.exe --relay wss://mcp.example.com --host-code mom-pc --token MYSECRET --no-tray"
+  /TR "C:\path\win-agent.exe --no-tray"
 ```
-
-The only files win-agent ever writes are its own **logs/state** (audit trail,
-runtime info), never configuration.
 
 ### Companion skill (optional, Claude Code only)
 
