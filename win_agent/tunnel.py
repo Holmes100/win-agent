@@ -73,7 +73,7 @@ def sha256_hex(text: str) -> str:
 
 def build_register_url(relay: str, code: str, client_token: str = "",
                        passkey: str = "", lan_url: str = "",
-                       pc_token: str = "") -> str:
+                       pc_token: str = "", pc_name: str = "") -> str:
     """The websocket URL the PC connects out on: /_register/<code>?params.
 
     ``client_token`` is the token a previous run of this PC received from the
@@ -89,6 +89,8 @@ def build_register_url(relay: str, code: str, client_token: str = "",
         params["client-token"] = client_token
     if pc_token:
         params["pc-token"] = pc_token
+    if pc_name:
+        params["pc-name"] = pc_name
     if passkey:
         params["passkey"] = passkey
     if lan_url:
@@ -229,7 +231,7 @@ class _Rejected(Exception):
 
 async def run_tunnel(app: Any, relay: str, *, host_code: str,
                      client_token: str = "", passkey: str = "",
-                     pc_token: str = "",
+                     pc_token: str = "", pc_name: str = "",
                      lan_url: str = "", req_timeout: float = 3600.0,
                      forward_url: str = "",
                      on_client_token: Callable[[str], None] | None = None,
@@ -257,7 +259,7 @@ async def run_tunnel(app: Any, relay: str, *, host_code: str,
         raise ValueError(err)
     log = on_log or (lambda msg: print(f"[tunnel] {msg}", file=sys.stderr))
     url = build_register_url(relay, host_code, client_token, passkey, lan_url,
-                             pc_token=pc_token)
+                             pc_token=pc_token, pc_name=pc_name)
     dispatch = make_forwarder(forward_url=forward_url, app=app, req_timeout=req_timeout)
 
     import websockets

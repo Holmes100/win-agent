@@ -143,21 +143,29 @@ win-agent.exe --relay wss://mcp.example.com --host-code mom-pc
 
 Two credentials, two distinct jobs:
 
-- **PC access token** (`--token`; default random, `--no-auth` to disable for
-  trusted LANs) — the credential agents use against the PC's tools. Checked
-  by the PC on every request, LAN or relayed.
-- **Relay client token** (issued by the relay at first registration, stored
-  in its auth file) — the **edge/anti-freeload** gate: the relay checks it
-  before tunneling anything, and it protects code claims and re-attaches.
+- **PC access token** (default random + persisted across restarts) — the
+  credential agents use against the PC's tools. Checked by the PC on every
+  request, LAN or relayed.
+- **Relay client token** (issued by the relay at first registration) — the
+  **edge/anti-freeload** gate: the relay checks it before tunneling anything.
 
 The relay edge accepts EITHER token, so agents use the PC access token
-everywhere — same config on LAN and through the relay. The PC hands you the
-ready-made connect info (console + clipboard + tray + `win-agent info`)
-listing both URLs — LAN first, relay as fallback — with the right credential
-per mode; with `--no-auth` the relay token is marked as applying to the
-relay URL only. Machines re-register with the memorized edge token or the
-relay passkey, and tokens stay stable across restarts, so client configs
-keep working.
+everywhere. The PC hands you the ready-made connect info (console +
+clipboard + tray + `win-agent info`) listing both URLs — LAN first, relay
+as fallback.
+
+**Machine identity (no more name-2-3-4 chains):** the default host code is
+the PC's own computer name. On a collision the relay assigns a suffix
+(`name-2`) and the PC persists it together with its computer name — that
+pair is the machine's identity anchor:
+
+- same computer name on the next registration → the machine keeps its
+  identity (even after an OS reinstall that wiped its runtime state)
+- a DIFFERENT computer name on the next registration (you copied the exe
+  and its state to another PC) → the identity resets to that PC's own
+  name; the old code stays with the old machine
+- renaming via `Setup relay…` migrates ownership: the new code inherits
+  the old code's credentials and the old code is deleted
 
 ```jsonc
 // what the PC hands you after registering (also copied to its clipboard):

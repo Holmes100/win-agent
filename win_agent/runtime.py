@@ -18,7 +18,7 @@ RUNTIME_PATH = os.path.join(os.path.expanduser("~"), ".win-agent", "runtime.json
 
 def write_runtime(*, pid: int, host: str, port: int, url: str, token: str,
                   log_path: str, tray: bool, relay_url: str = "",
-                  relay_client_token: str = "") -> None:
+                  relay_client_token: str = "", pc_hostname: str = "") -> None:
     try:
         os.makedirs(os.path.dirname(RUNTIME_PATH), exist_ok=True)
         data = {
@@ -36,6 +36,8 @@ def write_runtime(*, pid: int, host: str, port: int, url: str, token: str,
             data["relay_url"] = relay_url
         if relay_client_token:
             data["relay_client_token"] = relay_client_token
+        if pc_hostname:
+            data["pc_hostname"] = pc_hostname
         with open(RUNTIME_PATH, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
     except Exception:
@@ -78,15 +80,19 @@ def update_token(token: str) -> None:
         pass
 
 
-def update_host_code(code: str, relay_url: str = "") -> None:
+def update_host_code(code: str, relay_url: str = "",
+                     pc_hostname: str = "") -> None:
     """Persist the final host code (the relay may assign name-2 on collision)
-    so later restarts reuse the stable identity."""
+    plus the physical-machine anchor, so later restarts reuse the stable
+    identity — and a move to another PC resets it."""
     r = read_runtime()
     if r is None:
         return
     r["host_code"] = code
     if relay_url:
         r["relay_url"] = relay_url
+    if pc_hostname:
+        r["pc_hostname"] = pc_hostname
     try:
         with open(RUNTIME_PATH, "w", encoding="utf-8") as f:
             json.dump(r, f, ensure_ascii=False, indent=2)

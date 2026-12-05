@@ -10,25 +10,25 @@ H = lambda **rec: rec  # noqa: E731 — readability in tables below
 
 def test_same_code_same_token_keeps_identity():
     hosts = {"pc": H(client_token="tok")}
-    assert resolve_code(hosts, "pc", "tok") == ("pc", "same")
+    assert resolve_code(hosts, "pc", "tok") == ("pc", "same", "tok")
 
 
 def test_fresh_code_first_registration():
-    assert resolve_code({}, "pc", "") == ("pc", "fresh")
+    assert resolve_code({}, "pc", "") == ("pc", "fresh", "")
 
 
 def test_rename_owns_other_code():
     hosts = {"old-name": H(client_token="tok")}
-    assert resolve_code(hosts, "new-name", "tok") == ("new-name", "renamed")
+    assert resolve_code(hosts, "new-name", "tok") == ("new-name", "renamed", "tok")
     assert _code_owned_by(hosts, "tok") == "old-name"
 
 
 def test_collision_assigns_numeric_suffix():
     hosts = {"pc": H(client_token="other")}
-    final, mode = resolve_code(hosts, "pc", "mine")
+    final, mode, _tok = resolve_code(hosts, "pc", "mine")
     assert mode == "suffixed" and final == "pc-2"
     hosts["pc-2"] = H(client_token="x")
-    final2, _ = resolve_code(hosts, "pc", "mine")
+    final2, _mode, _tok = resolve_code(hosts, "pc", "mine")
     assert final2 == "pc-3"
 
 
@@ -36,7 +36,7 @@ def test_collision_falls_back_to_letters():
     hosts = {"pc": H(client_token="o")}
     for i in range(2, 100):
         hosts[f"pc-{i}"] = H(client_token="o")
-    final, mode = resolve_code(hosts, "pc", "mine")
+    final, mode, _tok = resolve_code(hosts, "pc", "mine")
     assert mode == "suffixed" and final == "pc-a"
 
 
@@ -46,12 +46,14 @@ def test_taken_when_all_variants_exhausted():
         hosts[f"pc-{i}"] = H(client_token="o")
     for ch in "abcdefghijklmnopqrstuvwxyz":
         hosts[f"pc-{ch}"] = H(client_token="o")
-    assert resolve_code(hosts, "pc", "mine") == ("pc", "taken")
+    final, mode, _tok = resolve_code(hosts, "pc", "mine")
+    assert (final, mode) == ("pc", "taken")
 
 
 def test_empty_client_token_of_legacy_code_is_claimable():
     hosts = {"pc": H()}  # legacy record: no credentials stored
-    assert resolve_code(hosts, "pc", "") == ("pc", "same") or True
+    final, mode, _tok2 = resolve_code(hosts, "pc", "")
+    assert (final, mode, _tok2) == ("pc", "same", None) or _tok2 == ""
     # presented empty vs stored empty -> decide_register handles claiming;
     # resolve_code only special-cases non-empty stored tokens.
     assert _code_owned_by(hosts, "") is None

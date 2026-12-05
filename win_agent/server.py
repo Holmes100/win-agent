@@ -440,6 +440,7 @@ def build_app(token: str | None, audit: AuditLog, host: str, port: int,
                 forward_url=f"http://{loopback}:{port}",
                 on_client_token=on_client_token,
                 on_code_assigned=on_code_assigned,
+                pc_name=host_code,
                 pc_token=token)
             if control is not None:
                 control["loop"] = asyncio.get_running_loop()
@@ -574,8 +575,19 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
     host_code_holder = {"v": host_code}
     # Host-code identity: explicit --host-code/config wins, then the code the
     # relay assigned last time (collision suffix), then the machine name.
+    # A DIFFERENT computer name in the runtime state means the exe (and its
+    # state) moved to another PC: reset to that PC's own machine name and do
+    # NOT carry the old edge credential.
+    import socket as _socket
+    this_pc = _socket.gethostname()
+    persisted_pc = str(prev.get("pc_hostname") or "")
+    machine_changed = bool(relay and persisted_pc and persisted_pc != this_pc)
+    if machine_changed:
+        _safe_print(f"[relay] state was created on '{persisted_pc}' but this PC is "
+                    f"'{this_pc}' — treating as a new machine")
+        prev_client_token = ""
     if relay and not host_code:
-        host_code = str(prev.get("host_code") or "")
+        host_code = "" if machine_changed else str(prev.get("host_code") or "")
         host_code_holder["v"] = host_code
     if relay and not host_code:
         from .tunnel import default_host_code
@@ -647,7 +659,8 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
         from .tunnel import relay_http_url
         relay_url = relay_http_url(relay, final_code)
         try:
-            runtime.update_host_code(final_code, relay_url=relay_url)
+            runtime.update_host_code(final_code, relay_url=relay_url,
+                                     pc_hostname=this_pc)
         except Exception:
             pass
         _announce_connect_info(
@@ -756,6 +769,7 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
         runtime.write_runtime(
             pid=os.getpid(), host=display_host, port=port,
             url=f"http://{display_host}:{port}/mcp", token=token,
+            pc_hostname=this_pc,
             log_path=log_path, tray=bool(want_tray) and sys.platform == "win32",
             relay_url=relay_url, relay_client_token=prev_client_token,
         )
