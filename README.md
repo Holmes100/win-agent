@@ -172,6 +172,27 @@ works. Setting up the relay side is one service + one Caddy line — full
 walkthrough in [`deploy/README.md`](deploy/README.md). Set the relay's
 `--passkey`, or anyone who finds your relay can register unused codes.
 
+### Autostart & token rotation
+
+**Autostart (optional, per-user):** toggle **"Autostart at logon"** from the
+tray menu, or launch once with `--autostart` — the exact command line you
+used (relay, host-code, token, all of it) is registered in the HKCU Run key;
+no admin needed. Manage later from the tray or:
+
+```bash
+win-agent autostart status
+win-agent autostart off
+```
+
+**Tokens persist across restarts:** a token you didn't specify is generated
+once and reused from the runtime state — client configs survive restarts.
+
+**Rotation ("change the lock"):** the tray menu's **Rotate access token**
+button hot-swaps the credential while running — old configs die instantly,
+the new token is persisted, the relay's registered hash updates via
+re-registration, and the fresh connect info lands in your clipboard.
+`--no-auth` setups have nothing to rotate (the button is hidden).
+
 ### Configuration: flags first, zero files by default
 
 Everything is command-line flags — the exe never writes configuration anywhere.

@@ -16,6 +16,24 @@ def main(argv: list[str] | None = None) -> None:
         print_runtime_info()
         return
 
+    # Subcommand: `win-agent autostart off|status` — manage the HKCU Run entry.
+    # Turning it ON happens via the `--autostart` launch flag (it registers the
+    # exact command line you launched with) or the tray menu toggle.
+    if raw and raw[0] == "autostart":
+        action = raw[1] if len(raw) > 1 else "status"
+        from . import autostart
+        if action == "on":
+            print("to enable autostart, launch the server with --autostart "
+                  "(registers this exact command line), or use the tray toggle")
+            return
+        if action == "off":
+            print("removed" if autostart.disable() else "was not enabled")
+            return
+        cmd = autostart.current_command()
+        print(f"autostart: {'ON' if cmd else 'OFF'}"
+              + (f"\n  command: {cmd}" if cmd else ""))
+        return
+
     # Subcommand: `win-agent relay` — the public forwarder (run on an Ubuntu VPS).
     if raw and raw[0] == "relay":
         from . import appconfig
@@ -122,6 +140,10 @@ def main(argv: list[str] | None = None) -> None:
                         help="canned fake outputs (for dev/smoke-testing on non-Windows)")
     parser.add_argument("--no-tray", action="store_true", default=bool(cfg.get("no-tray", False)),
                         help="don't show the system-tray icon (Windows); run headless")
+    parser.add_argument("--autostart", action="store_true", default=bool(cfg.get("autostart", False)),
+                        help="register this exact command line for autostart at logon "
+                             "(HKCU Run key; toggle later from the tray menu or "
+                             "`win-agent autostart off`)")
     args = parser.parse_args(raw)
 
     # A frozen, windowed (.exe with console=False) build has no stdout. Detect that
@@ -165,6 +187,13 @@ def main(argv: list[str] | None = None) -> None:
         print("WARNING: not running on Windows. PowerShell/CIM tools will likely fail.\n"
               "         Use --demo to run with canned outputs for smoke-testing.\n",
               file=sys.stderr)
+
+    if args.autostart:
+        from . import autostart
+        if autostart.enable():
+            print(f"[autostart] will start at logon: {autostart.current_command()}")
+        else:
+            print("[autostart] not supported on this platform", file=sys.stderr)
 
     # stdio local mode: protocol on stdout, so it cannot run in a windowed .exe
     # (no stdio pipes) — that combination is a hard error, not a fallback.

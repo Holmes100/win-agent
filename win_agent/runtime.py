@@ -64,6 +64,20 @@ def update_relay_token(relay_client_token: str) -> None:
         pass
 
 
+def update_token(token: str) -> None:
+    """Persist a rotated access token into the existing runtime state (merge —
+    runs while the server is live; old configs die, new ones use this)."""
+    r = read_runtime()
+    if r is None:
+        return
+    r["token"] = token
+    try:
+        with open(RUNTIME_PATH, "w", encoding="utf-8") as f:
+            json.dump(r, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
 def _pid_alive(pid) -> bool:
     try:
         pid = int(pid)

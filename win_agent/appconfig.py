@@ -33,7 +33,7 @@ CONFIG_NAME = "win-agent.json"
 KNOWN_KEYS = {
     "host", "port", "token", "transport", "log",
     "relay", "host-code", "relay-passkey", "passkey",
-    "req-timeout", "no-tray", "demo", "auth-file",
+    "req-timeout", "no-tray", "demo", "auth-file", "autostart",
 }
 
 

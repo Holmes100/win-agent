@@ -146,7 +146,8 @@ def _copy_ctypes(text: str) -> bool:
 
 
 def build_icon(host: str, port: int, token: str, audit_path: str,
-               on_stop: Callable[[], None], connect_info_getter=None):
+               on_stop: Callable[[], None], connect_info_getter=None,
+               rotate_token_fn=None):
     import webbrowser
     from pystray import Icon, Menu, MenuItem
 
@@ -183,7 +184,7 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
             icon.visible = False
             icon.stop()
 
-    menu = Menu(
+    items = [
         MenuItem(f"win-agent  {host}:{port}", None, enabled=False),
         MenuItem(f"token  {token[:6]}……", None, enabled=False),
         Menu.SEPARATOR,
@@ -191,18 +192,38 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
         MenuItem("Copy token", lambda i, it: copy_to_clipboard(token)),
         MenuItem("Open info page", _open_info),
         MenuItem("Show audit log", _show_audit),
-        Menu.SEPARATOR,
-        MenuItem("Stop win-agent", _quit),
-    )
+    ]
+    if sys.platform == "win32":
+        def _autostart_enabled():
+            from . import autostart
+            return autostart.is_enabled()
+
+        def _toggle_autostart(icon, item):
+            from . import autostart
+            if autostart.is_enabled():
+                autostart.disable()
+            else:
+                autostart.enable()  # reproduces THIS launch (args included)
+
+        items.append(MenuItem("Autostart at logon", _toggle_autostart,
+                              checked=_autostart_enabled))
+    if rotate_token_fn is not None:
+        def _rotate(icon, item):
+            rotate_token_fn()
+
+        items.append(MenuItem("Rotate access token (old configs die)", _rotate))
+    menu = Menu(*items, Menu.SEPARATOR, MenuItem("Stop win-agent", _quit))
     return Icon("win-agent", _icon_image(), "win-agent (running)", menu)
 
 
 def run(host: str, port: int, token: str, audit_path: str,
-        on_stop: Callable[[], None], connect_info_getter=None) -> None:
+        on_stop: Callable[[], None], connect_info_getter=None,
+        rotate_token_fn=None) -> None:
     """Build and run the tray icon. Blocks until the user stops it."""
     global _active_icon
     icon = build_icon(host, port, token, audit_path, on_stop,
-                      connect_info_getter=connect_info_getter)
+                      connect_info_getter=connect_info_getter,
+                      rotate_token_fn=rotate_token_fn)
     _active_icon = icon
     icon.run()
 

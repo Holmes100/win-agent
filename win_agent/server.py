@@ -353,7 +353,8 @@ def build_app(token: str | None, audit: AuditLog, host: str, port: int,
               req_timeout: float = 3600.0,
               relay_client_token: str = "",
               on_client_token: Any = None,
-              no_auth: bool = False) -> tuple[Any, str]:
+              no_auth: bool = False,
+              control: dict | None = None) -> tuple[Any, str]:
     """Build the FastMCP app + auth wrapper. Returns (asgi_app, token).
 
     Credentials live on two layers with distinct roles:
@@ -423,16 +424,22 @@ def build_app(token: str | None, audit: AuditLog, host: str, port: int,
             # FULL official stack (session manager + TokenAuth) — byte-identical
             # semantics to a LAN request, including the bearer-token gate.
             loopback = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+            kwargs = dict(
+                app=inner, relay=relay, host_code=host_code,
+                client_token=relay_client_token,
+                passkey=relay_passkey,
+                lan_url=f"http://{display_host or host}:{port}/mcp",
+                req_timeout=req_timeout,
+                forward_url=f"http://{loopback}:{port}",
+                on_client_token=on_client_token,
+                pc_token=token)
+            if control is not None:
+                control["loop"] = asyncio.get_running_loop()
+                control["run_tunnel_kwargs"] = kwargs
             async with inner.router.lifespan_context(inner):
-                task = asyncio.create_task(run_tunnel(
-                    inner, relay, host_code=host_code,
-                    client_token=relay_client_token,
-                    passkey=relay_passkey,
-                    lan_url=f"http://{display_host or host}:{port}/mcp",
-                    req_timeout=req_timeout,
-                    forward_url=f"http://{loopback}:{port}",
-                    on_client_token=on_client_token,
-                    pc_token=token))
+                task = asyncio.create_task(run_tunnel(**kwargs))
+                if control is not None:
+                    control["task"] = task
                 try:
                     yield
                 finally:
@@ -442,6 +449,7 @@ def build_app(token: str | None, audit: AuditLog, host: str, port: int,
         relay_url = relay_http_url(relay, host_code)
         wrapped = Starlette(routes=[Mount("/", app=app)], lifespan=lifespan)
         wrapped.state.relay_url = relay_url
+        wrapped.state.root_app = app  # rotate button hot-swaps root.authed.token
         return wrapped, token
     return app, token
 
@@ -553,7 +561,14 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
     # the "copy connect command" moment for the agent's config.
     from . import runtime
     prev = runtime.read_runtime() or {}
+    control = {}  # tunnel task/loop handles — lets rotate_token respawn it
     prev_client_token = str(prev.get("relay_client_token") or "")
+    # Token persistence: an unspecified token is generated ONCE and then
+    # reused on every restart (persisted in runtime.json), so client configs
+    # survive restarts without a fixed --token. Rotation = tray button,
+    # --token, or deleting the runtime file.
+    if not no_auth and not token:
+        token = str(prev.get("token") or "") or None
     relay_url = ""
     if relay:
         from .tunnel import relay_http_url
@@ -598,9 +613,51 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
                            relay_passkey=relay_passkey, req_timeout=req_timeout,
                            relay_client_token=prev_client_token,
                            on_client_token=on_client_token,
-                           no_auth=no_auth)
+                           no_auth=no_auth,
+                           control=control)
     if not no_auth:
         current_cred["t"] = token
+    root = getattr(getattr(app, "state", None), "root_app", app)
+
+    def rotate_token() -> str:
+        """换锁: regenerate the access token. Hot-applies to the running
+        server (old configs die instantly), persists it, syncs the relay's
+        registered hash (tunnel re-registers), refreshes the clipboard."""
+        new = _new_token()
+        root.authed.token = new
+        runtime.update_token(new)
+        current_cred["t"] = new
+        if relay and control.get("loop"):
+            from .tunnel import run_tunnel
+
+            def _respawn() -> None:
+                old = control.get("task")
+                if old:
+                    old.cancel()
+                kw = dict(control.get("run_tunnel_kwargs") or {})
+                kw["pc_token"] = new
+                control["task"] = asyncio.create_task(run_tunnel(**kw))
+
+            control["loop"].call_soon_threadsafe(_respawn)
+        from .tray import build_connect_info, copy_to_clipboard
+        info = build_connect_info(lan_url, relay_url, new,
+                                  relay_only_auth=current_cred["relay_only"])
+        try:
+            copy_to_clipboard(info)
+        except Exception:
+            pass
+        _safe_print("-" * 64)
+        _safe_print("  Access token ROTATED — old client configs are now invalid:")
+        for line in info.splitlines():
+            _safe_print(f"    {line}")
+        _safe_print("  (new connect info copied to clipboard)")
+        _safe_print("-" * 64)
+        try:
+            from .tray import notify
+            notify("win-agent", "Token rotated — new connect info copied to clipboard.")
+        except Exception:
+            pass
+        return info
     relay_url = getattr(getattr(app, "state", None), "relay_url", "") or relay_url
     _print_banner(display_host, port, token, log_path, relay_url)
 
@@ -660,7 +717,8 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
                 tray.run(display_host, port, token, log_path, stop,
                  connect_info_getter=lambda: tray.build_connect_info(
                      lan_url, relay_url, current_cred["t"],
-                     relay_only_auth=current_cred["relay_only"]))
+                     relay_only_auth=current_cred["relay_only"]),
+                 rotate_token_fn=(None if no_auth else rotate_token))
                 return  # user stopped via the tray icon
             except Exception as e:
                 _safe_print(f"[tray unavailable ({e}); serving headless until stopped]")
@@ -681,7 +739,8 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
             tray.run(display_host, port, token, log_path, stop,
                  connect_info_getter=lambda: tray.build_connect_info(
                      lan_url, relay_url, current_cred["t"],
-                     relay_only_auth=current_cred["relay_only"]))
+                     relay_only_auth=current_cred["relay_only"]),
+                 rotate_token_fn=(None if no_auth else rotate_token))
             return
         except Exception as e:
             _safe_print(f"[tray unavailable ({e}); serving headless until killed]")
