@@ -71,8 +71,34 @@ Then just ask the agent, e.g.:
 - *"Why has my PC been blue-screening this week?"* → it calls
   `get_bugcheck_events`, correlates the codes/times, then `parse_minidump`.
 - *"It's sluggish after boot."* → `get_top_processes`, `get_disk_health`.
-- *"I can't reach github.com."* → `test_connectivity`, `check_dns`.
+- *"I can't reach github.com."* → `test_connectivity`, `check_dns`, then
+  `get_proxy_config` / `get_hosts_file`; if the stack itself is corrupted,
+  `reset_winsock` / `reset_tcpip` (audited) and `get_pending_reboot` after.
+- *"My C: drive is full."* → `scan_large_items` (drill into the big folders),
+  then `empty_recycle_bin` / `clean_component_store` as appropriate (audited).
+- *"Windows updates keep failing."* → `get_update_history` to confirm the
+  failure pattern, then `reset_update_components` (audited) + reboot.
 - *"Restart the print spooler."* → `restart_service` (audited).
+
+For the heavier write tools, the descriptions tell the agent to take a
+`create_restore_point` first — encourage that flow; it's the user's rollback.
+
+### Local (stdio) mode — works when the network is broken
+
+The HTTP endpoint above needs the agent to reach this PC over the network —
+which is exactly what's missing when you're fixing a connectivity problem. In
+**stdio mode** the MCP client spawns win-agent as a local subprocess: no token,
+no port, nothing leaves the machine, and it runs with the network fully down.
+
+```bash
+claude mcp add --transport stdio win-agent -- win-agent.exe --transport stdio
+# or from source:
+claude mcp add --transport stdio win-agent -- py -m win_agent --transport stdio
+```
+
+Same tools, same audit log — just no network in the loop. (Not available in
+the windowed `.exe` build, which has no stdio pipes — use the HTTP server
+there, or run `py -m win_agent` from source.)
 
 ## Connectivity & security software (if the agent can't connect)
 
@@ -142,24 +168,31 @@ the skill frontmatter `allowed-tools` to skip per-call permission prompts.
 **Read** (safe): `get_system_info`, `get_bugcheck_events`, `get_app_crashes`,
 `get_error_events`, `list_minidumps`, `parse_minidump`, `get_top_processes`,
 `get_disk_health`, `test_connectivity`, `check_dns`, `get_services`,
-`get_startup_items`.
+`get_startup_items`, `get_pending_reboot`, `get_restore_status`,
+`get_proxy_config`, `get_hosts_file`, `get_wifi_status`, `scan_large_items`,
+`analyze_component_store`, `get_update_history`.
 
 **Write** (audited, no approval gate by design): `restart_service`,
 `stop_service`, `start_service`, `set_service_startmode`, `flush_dns`,
 `clear_temp_files`, `kill_process`, `disable_startup_item`, `run_sfc`,
-`run_dism`.
+`run_dism`, `create_restore_point`, `reset_winsock`, `reset_tcpip`,
+`restart_adapter`, `clean_component_store`, `empty_recycle_bin`,
+`reset_update_components`.
 
 **Escape hatch**: `run_command(command, shell, timeout)` — run any
 PowerShell/cmd. Use it when no curated tool fits.
 
 ## Safety model (intentionally light)
 
-- One-time bearer token gates `/mcp` (header **or** `?token=` for browsers).
+- One-time bearer token gates `/mcp` (header **or** `?token=` for browsers);
+  in stdio mode nothing is exposed over the network at all.
 - **No per-action approval** — the server trusts its authenticated caller.
 - Every write + `run_command` is appended to `~/.win-agent/audit.jsonl`
   (timestamp, tool, exact command, args, result).
-- `run_sfc` / `run_dism` / registry writes need elevation — run the server
-  elevated if you want those to succeed.
+- Heavier repairs expect a `create_restore_point` first — the tool
+  descriptions tell the agent to take one, giving the user a rollback path.
+- `run_sfc` / `run_dism` / registry writes / `netsh` resets need elevation —
+  run the server elevated if you want those to succeed.
 
 ## Develop & test
 
@@ -167,7 +200,7 @@ On a non-Windows dev box, unit tests run with mocked PowerShell output:
 
 ```bash
 python -m pip install -e ".[dev]"
-python -m pytest            # 23 tests, all pure-logic + server assembly
+python -m pytest            # 61 tests, all pure-logic + server assembly
 ```
 
 Smoke-test the server locally with canned data:
@@ -185,11 +218,16 @@ PowerShell/CIM tools return the canned `DemoBackend` outputs.
 ```
 win_agent/
   powershell.py   run_command()/run_ps() — injectable backend (tests/demo)
-  server.py       FastMCP + pure-ASGI bearer-token middleware + uvicorn
+  server.py       FastMCP + pure-ASGI bearer-token middleware + uvicorn; serve_stdio() for local mode
   audit.py        append-only JSONL audit log
   tools/          one module per concern; each parse_* is a pure function
     events.py     BugCheck / app-crash / error parsing
     minidump_tool list + parse .dmp (faulting module)
+    network.py    connectivity reads (ping / DNS)
+    network_repair proxy/hosts/WiFi inspection + winsock/TCP-IP reset, adapter restart
+    restore.py    system restore points + pending-reboot detection
+    storage.py    disk-usage scan, WinSxS analyze/clean, recycle bin
+    wupdate.py    update history + update-component reset
     ...
 ```
 
@@ -219,4 +257,5 @@ tray icon is the UI and no console pops up. Notes:
 
 - `sfc`/`dism` progress streaming.
 - Deeper minidump analysis (call-stack, WinDbg `!analyze` bridge).
-- stdio transport for local-only use (`--transport stdio`).
+- Defender status + on-demand scan, PnP problem-device enumeration,
+  audio diagnostics.

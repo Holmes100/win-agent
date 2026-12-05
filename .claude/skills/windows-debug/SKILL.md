@@ -61,7 +61,14 @@ Act on the biggest hog; `restart_service` / `kill_process` for a stuck process.
 1. `test_connectivity` host=<name> port=<443 or 80> → `PingSucceeded`? `TcpTestSucceeded`?
 2. DNS suspect: `check_dns` name=<name> → does it resolve?
 3. Widespread failures: local resolver → `flush_dns`, then re-test.
-4. `get_error_events` for DNS/Dhcp/network providers in the window.
+4. No app can reach the internet at all: `get_proxy_config` (broken/leftover
+   proxy or PAC is a classic) and `get_hosts_file` (hijacked domains).
+5. Stack corrupted after malware or uninstallers: `create_restore_point`, then
+   `reset_winsock` / `reset_tcpip` (elevated; **reboot required**), then
+   `get_pending_reboot` and confirm the fix after the reboot.
+6. WiFi specifics: `get_wifi_status` (adapter/radio/profiles, raw netsh);
+   `restart_adapter` for a flaky adapter (elevated).
+7. `get_error_events` for DNS/Dhcp/network providers in the window.
 
 ### Service won't start / misbehaving
 1. `get_services` — inspect the `suspicious` list (Auto-start but Stopped).
@@ -70,25 +77,34 @@ Act on the biggest hog; `restart_service` / `kill_process` for a stuck process.
 4. Must auto-start: `set_service_startmode` Automatic.
 
 ### Windows Update failing
-`get_update_status`, then `get_error_events` for `Microsoft-Windows-WindowsUpdateClient`.
-Suspect system-file corruption → `run_sfc` then `run_dism` (server must be
-**elevated**; both are slow).
+1. `get_update_history` — confirm the failure pattern (Id 20 = failed) and note
+   which KBs; `get_error_events` for `Microsoft-Windows-WindowsUpdateClient`.
+2. Repeated download/install failures: `create_restore_point`, then
+   `reset_update_components` (elevated; renames SoftwareDistribution/catroot2
+   to .old, restarts wuauserv/bits/cryptsvc; **reboot recommended**).
+3. Suspect system-file corruption → `run_sfc` then `run_dism` (server must be
+   **elevated**; both are slow).
 
 ### Freeing up disk space
 1. `get_disk_health` → see `FreeGB` per volume; note which drive is low.
-2. **Find the real local hogs** with `run_command` — but mind the OneDrive
-   gotcha below; size only files that are physically local:
+2. **Find the real hogs**: `scan_large_items` (per-child recursive size, drill
+   into big folders by calling again with a deeper path) — but mind the OneDrive
+   gotcha below; for precise local-only file sizes use `run_command`:
    ```powershell
    Get-ChildItem C:\ -Recurse -Force -File -EA SilentlyContinue |
      Where-Object { ($_.Attributes -band 0x1000) -eq 0 } |  # NOT a cloud placeholder
      Sort-Object Length -Descending | Select-Object -First 20 |
      ForEach-Object { [math]::Round($_.Length/1GB,2).ToString()+' GB  '+$_.FullName }
    ```
-   Also check top folders: replace the inner loop with a per-folder `Measure-Object Length -Sum`.
-3. Safe to clean directly: `clear_temp_files`; Delivery Optimization cache
-   (`...\DeliveryOptimization\Cache\*`); hibernation (`powercfg /h off`, frees
-   `hiberfil.sys`); Windows Update download cache (`SoftwareDistribution\Download`).
-4. **Never auto-delete user data.** List the big files, say what each is, and
+3. Safe to clean directly: `clear_temp_files`; `empty_recycle_bin`; Delivery
+   Optimization cache (`...\DeliveryOptimization\Cache\*`); hibernation
+   (`powercfg /h off`, frees `hiberfil.sys`); Windows Update download cache
+   (`SoftwareDistribution\Download`).
+4. WinSxS is big → `analyze_component_store` (read-only); if it says cleanup is
+   recommended: `create_restore_point`, then `clean_component_store` (elevated,
+   slow). `reset_base=True` blocks uninstalling current updates — only with
+   explicit user consent.
+5. **Never auto-delete user data.** List the big files, say what each is, and
    **confirm with the user before deleting**. Prefer **moving** large files to
    another drive (`robocopy <src> <dst> /MOV /R:1 /W:1`) over deleting them.
 
@@ -100,13 +116,17 @@ branch into one of the playbooks above.
 - **Orient:** `get_system_info`
 - **Crashes:** `get_bugcheck_events`, `get_app_crashes`, `get_error_events`, `list_minidumps`, `parse_minidump`
 - **Performance:** `get_top_processes`, `get_disk_health`
-- **Network:** `test_connectivity`, `check_dns`
-- **State:** `get_services`, `get_startup_items`
-- **Fixes:** `restart_service`, `stop_service`, `start_service`, `set_service_startmode`, `flush_dns`, `clear_temp_files`, `kill_process`, `disable_startup_item`, `run_sfc`, `run_dism`
+- **Network:** `test_connectivity`, `check_dns`, `get_proxy_config`, `get_hosts_file`, `get_wifi_status`
+- **State:** `get_services`, `get_startup_items`, `get_pending_reboot`
+- **Disk:** `scan_large_items`, `analyze_component_store`, `get_update_history`
+- **Fixes:** `restart_service`, `stop_service`, `start_service`, `set_service_startmode`, `flush_dns`, `clear_temp_files`, `kill_process`, `disable_startup_item`, `run_sfc`, `run_dism`, `create_restore_point`, `reset_winsock`, `reset_tcpip`, `restart_adapter`, `clean_component_store`, `empty_recycle_bin`, `reset_update_components`
 - **Anything else:** `run_command(command, shell="powershell"|"cmd", timeout)`
 
 ## Limits & gotchas
-- `parse_minidump`, `run_sfc`, `run_dism`, and HKLM writes need the server running **elevated** (admin).
+- **Before heavier repairs** (stack resets, update-component reset, WinSxS
+  cleanup, service surgery), take a `create_restore_point` — it's the user's
+  rollback path, and `get_pending_reboot` tells you when a fix is only half-done.
+- `parse_minidump`, `run_sfc`, `run_dism`, `netsh` resets, and HKLM writes need the server running **elevated** (admin).
 - To see other users' profiles, system files, or shadow copies, the instance must
   also be **elevated** — a normal-user instance is blind to them and will
   undercount disk usage and miss other users' big files.
