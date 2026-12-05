@@ -27,9 +27,10 @@ def main(argv: list[str] | None = None) -> None:
         ap.add_argument("--host", default="127.0.0.1",
                         help="bind host (default 127.0.0.1 — behind Caddy/nginx)")
         ap.add_argument("--port", type=int, default=8790, help="bind port (default 8790)")
-        ap.add_argument("--hosts-file",
-                        default=os.path.join(os.path.expanduser("~"), ".win-agent", "relay-hosts.json"),
-                        help="persistent code->token registry (host codes survive restarts)")
+        ap.add_argument("--hosts-file", default="",
+                        help="OPTIONAL persistent code->token registry. Without it the "
+                             "relay is stateless — no file written; PCs reconnect and "
+                             "re-claim their codes automatically after a relay restart")
         ap.add_argument("--passkey", default=os.environ.get("WIN_AGENT_RELAY_PASSKEY", ""),
                         help="require this passkey for registrations "
                              "(WIN_AGENT_RELAY_PASSKEY env works too)")
@@ -44,7 +45,7 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="win-agent",
         description="Remote MCP tool server for debugging a Windows PC. "
-                    "Point an MCP client (Claude Code / claude.ai) at it, debug, then stop.",
+                    "Point any MCP client at it, debug, then stop.",
     )
     parser.add_argument("--host", default="0.0.0.0", help="bind host (default 0.0.0.0)")
     parser.add_argument("--port", type=int, default=8765, help="bind port (default 8765)")

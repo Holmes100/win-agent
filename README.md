@@ -3,8 +3,8 @@
 **A remote MCP tool server that lets an external agent diagnose and fix a Windows PC.**
 
 It is **not** an agent. It is an SSH-like endpoint that runs on the machine
-being debugged: start it, point an MCP client (Claude Code, claude.ai, any MCP
-client) at it, let the agent inspect and repair the PC, then shut it down.
+being debugged: start it, point **any MCP client** at it, let the agent inspect
+and repair the PC, then shut it down.
 
 Compared to a plain SSH session it gives the agent **structured, discoverable
 tools** instead of a raw shell — e.g. `get_bugcheck_events` returns parsed
@@ -39,12 +39,12 @@ To build the `.exe` yourself, see *Build* below.
 py -m win_agent --host 0.0.0.0 --port 8765
 ```
 
-At startup it prints the URL, a **one-time token**, the audit-log path, and a
-ready-to-paste `claude mcp add` command. Override the token with
+At startup it prints the URL, a **one-time token**, the audit-log path, and
+ready-to-paste connect info for your MCP client. Override the token with
 `--token ...` or `WIN_AGENT_TOKEN=...`.
 
 **Packaged `.exe` (Windows):** runs as a taskbar **tray icon** — no console
-window. Right-click the icon to copy the connect command / token, open the info
+window. Right-click the icon to copy the connect info / token, open the info
 page, view the audit log, or stop the server. `--no-tray` runs headless (no
 icon); console output then goes to `win-agent.stdout.log` beside the audit log.
 
@@ -53,18 +53,26 @@ the running instance and tells you (system-tray message on Windows) instead of
 failing on bind. `win-agent info` prints the running instance's URL/token/pid —
 useful for headless/SSH runs with no tray.
 
-### Connect from Claude Code
+### Connect any MCP client
 
-```bash
-claude mcp add --transport http win-agent http://<windows-ip>:8765/mcp \
-  --header "Authorization: Bearer <token>"
+Two fields, same in every MCP client (Claude, Cursor, VS Code, … — the config
+key names vary slightly, the values don't):
+
+```
+URL:    http://<windows-ip>:8765/mcp
+Header: Authorization: Bearer <token>
 ```
 
-### Connect from claude.ai (web)
+Example in the common MCP-JSON config shape:
 
-Settings → Connectors → Add custom connector. URL `http://<windows-ip>:8765/mcp`,
-Authorization `Bearer <token>`. (For a home PC, expose the port over Tailscale /
-a tunnel rather than the open internet.)
+```json
+{ "mcpServers": { "win-agent": {
+    "type": "http", "url": "http://<windows-ip>:8765/mcp",
+    "headers": { "Authorization": "Bearer <token>" } } } }
+```
+
+(For a home PC, expose the port over Tailscale / a tunnel rather than the open
+internet.)
 
 Then just ask the agent, e.g.:
 
@@ -90,11 +98,14 @@ which is exactly what's missing when you're fixing a connectivity problem. In
 **stdio mode** the MCP client spawns win-agent as a local subprocess: no token,
 no port, nothing leaves the machine, and it runs with the network fully down.
 
-```bash
-claude mcp add --transport stdio win-agent -- win-agent.exe --transport stdio
-# or from source:
-claude mcp add --transport stdio win-agent -- py -m win_agent --transport stdio
+Point the client's *stdio server* entry at the executable:
+
+```json
+{ "mcpServers": { "win-agent": {
+    "command": "C:\\path\\win-agent.exe", "args": ["--transport", "stdio"] } } }
 ```
+
+(or `["py", "-m", "win_agent", "--transport", "stdio"]` from source)
 
 Same tools, same audit log — just no network in the loop. (Not available in
 the windowed `.exe` build, which has no stdio pipes — use the HTTP server
@@ -120,11 +131,11 @@ agent ──> https://mcp.example.com/host/mom-pc/mcp ──> relay (Ubuntu VPS)
 win-agent.exe --relay wss://mcp.example.com --host-code mom-pc --token MYSECRET
 ```
 
-```bash
-# From any agent, anywhere — LAN or internet, same command:
-claude mcp add --transport http win-agent-mom-pc \
-  https://mcp.example.com/host/mom-pc/mcp \
-  --header "Authorization: Bearer MYSECRET"
+```jsonc
+// From any agent, anywhere — LAN or internet, same two fields as always:
+{ "mcpServers": { "win-agent-mom-pc": {
+    "type": "http", "url": "https://mcp.example.com/host/mom-pc/mcp",
+    "headers": { "Authorization": "Bearer MYSECRET" } } } }
 ```
 
 The token semantics are **identical LAN vs relay**: the relay forwards
@@ -135,8 +146,37 @@ direct LAN URL — try that first for speed; the relay URL always works.
 
 Setting up the relay side is one service + one Caddy line — full walkthrough in
 [`deploy/README.md`](deploy/README.md). The relay requires its own passkey for
-registrations (so strangers can't squat codes on your VPS) and keeps
-code→token ownership in `~/.win-agent/relay-hosts.json` across restarts.
+registrations (so strangers can't squat codes on your VPS). **Still zero config
+files**: by default the relay keeps host codes in memory only — after a relay
+restart, each PC's tunnel reconnects automatically (seconds) and re-claims its
+code. Pass `--hosts-file` only if you want ownership to survive restarts even
+while a PC is offline.
+
+### No config files, anywhere
+
+Everything on the PC side is **command-line flags only** — one exe, no INI/YAML/
+registry settings. For autostart, use a shortcut or a scheduled task with the
+flags baked in, e.g. at logon (run once, elevated if you want repair tools to
+work):
+
+```powershell
+schtasks /Create /TN "win-agent relay" /SC ONLOGON /RL HIGHEST /F ^
+  /TR "C:\path\win-agent.exe --relay wss://mcp.example.com --host-code mom-pc --token MYSECRET --no-tray"
+```
+
+The only files win-agent ever writes are its own **logs/state** (audit trail,
+runtime info), never configuration.
+
+### Companion skill (optional, Claude Code only)
+
+The tools work with **any** MCP client. The [`.claude/skills/windows-debug/`](.claude/skills/windows-debug)
+directory is an optional extra for Claude Code users: it encodes the diagnostic
+playbooks (read-first → correlate → hypothesize → verify → explain-before-write)
+plus a bugcheck cheat-sheet. Copy it to the machine where your agent runs and
+invoke it with `/windows-debug`, or let it auto-trigger on Windows issues.
+
+Tip: once you know your server's tool prefix (e.g. `mcp__win-agent__*`), add it to
+the skill frontmatter `allowed-tools` to skip per-call permission prompts.
 
 ## Connectivity & security software (if the agent can't connect)
 
@@ -183,24 +223,6 @@ the server:
 > `sfc` / `dism` / registry writes need elevation — start the server (or `.exe`)
 > as Administrator for those tools to succeed.
 
-## Companion Claude Code skill (recommended)
-
-The tools are self-describing, but a **skill** turns a generic agent into an
-expert troubleshooter — it encodes the diagnostic playbooks
-(read-first → correlate → hypothesize → verify → explain-before-write) plus a
-bugcheck cheat-sheet.
-
-It ships in [`.claude/skills/windows-debug/`](.claude/skills/windows-debug) in this
-repo. Install it on the machine where your agent runs:
-
-```bash
-cp -r .claude/skills/windows-debug ~/.claude/skills/   # personal skill
-# then invoke with /windows-debug, or let it auto-trigger on Windows issues
-```
-
-Tip: once you know your server's tool prefix (e.g. `mcp__win-agent__*`), add it to
-the skill frontmatter `allowed-tools` to skip per-call permission prompts.
-
 ## Tools
 
 **Read** (safe): `get_system_info`, `get_bugcheck_events`, `get_app_crashes`,
@@ -240,7 +262,7 @@ On a non-Windows dev box, unit tests run with mocked PowerShell output:
 
 ```bash
 python -m pip install -e ".[dev]"
-python -m pytest            # 75 tests, all pure-logic + server assembly + relay/tunnel e2e
+python -m pytest            # 76 tests, all pure-logic + server assembly + relay/tunnel e2e
 ```
 
 Smoke-test the server locally with canned data:

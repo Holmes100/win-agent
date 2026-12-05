@@ -53,11 +53,10 @@ def copy_to_clipboard(text: str) -> bool:
 
 
 def connect_command(host: str, port: int, token: str) -> str:
-    """The `claude mcp add ...` command for connecting a Claude Code client.
-    Shared by the tray menu and the windowed-launch status popup."""
+    """Client-agnostic connect info for the tray menu / status popup: any MCP
+    client just needs the endpoint URL and the Authorization header."""
     url = f"http://{host}:{port}/mcp"
-    return (f'claude mcp add --transport http win-agent {url} '
-            f'--header "Authorization: Bearer {token}"')
+    return f"URL: {url}\nAuthorization: Bearer {token}"
 
 
 def _copy_ctypes(text: str) -> bool:

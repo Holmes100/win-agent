@@ -239,7 +239,7 @@ def _show_status_popup(host: str, port: int, token: str, stopped_previous: bool,
         lines.append(f"Relay: {relay_url}")
     lines += [f"Token: {token}"]
     if copied:
-        lines += ["", "Connect command copied to clipboard — paste into Claude Code."]
+        lines += ["", "Connect info copied to clipboard — paste into your MCP client."]
     if has_tray:
         lines += ["", "A tray icon is in the bottom-right corner",
                   "(if hidden, click the ^ overflow chevron).",
@@ -330,12 +330,13 @@ class RootApp:
         return f"""<!doctype html><html><body style="font-family:sans-serif;max-width:42rem;margin:2rem auto">
 <h2>win-agent MCP server</h2>
 <p>Structured Windows-debugging tools over MCP. Protected by a one-time token.</p>
-<h3>Connect from Claude Code</h3>
-<pre style="background:#f4f4f4;padding:.8rem;overflow:auto">claude mcp add --transport http win-agent {url} \\
-  --header "Authorization: Bearer {self.token}"</pre>
-<h3>Connect from claude.ai</h3>
-<p>Settings &rarr; Connectors &rarr; Add custom connector. URL: <code>{url}</code>,
-   Authorization: <code>Bearer {self.token}</code></p>
+<h3>Connect any MCP client</h3>
+<p>Endpoint <code>{url}</code> &mdash; header <code>Authorization: Bearer {self.token}</code></p>
+<pre style="background:#f4f4f4;padding:.8rem;overflow:auto">URL:  {url}
+Header:  Authorization: Bearer {self.token}</pre>
+<p style="color:#555">In clients with an MCP-server JSON config, this maps to a
+streamable-HTTP server entry with the URL and the Authorization header above
+(field names vary slightly per client).</p>
 <p style="color:#888">Shut down with Ctrl+C when done.</p>
 </body></html>"""
 
@@ -430,11 +431,10 @@ def _print_banner(host: str, port: int, token: str, log_path: str,
     _safe_print(f"  Token: {token}")
     _safe_print(f"  Audit: {log_path}")
     _safe_print("-" * 64)
-    _safe_print('  Claude Code (LAN):  claude mcp add --transport http win-agent '
-                f'http://{host}:{port}/mcp --header "Authorization: Bearer {token}"')
+    _safe_print("  MCP client (LAN):       "
+                f'http://{host}:{port}/mcp  +  "Authorization: Bearer {token}"')
     if relay_url:
-        _safe_print('  Claude Code (anywhere): claude mcp add --transport http win-agent-relay '
-                    f'{relay_url} --header "Authorization: Bearer {token}"')
+        _safe_print(f"  MCP client (anywhere):  {relay_url}  +  same header")
     _safe_print("  Stop via the tray icon (or Ctrl+C). Use once, then discard.")
     _safe_print("  Recover this URL/token later with: win-agent info")
     _safe_print("=" * 64)
