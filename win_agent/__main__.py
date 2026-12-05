@@ -149,7 +149,8 @@ def main(argv: list[str] | None = None) -> None:
         logdir = (os.path.dirname(os.path.abspath(args.log))
                   or os.path.join(os.path.expanduser("~"), ".win-agent"))
         os.makedirs(logdir, exist_ok=True)
-        f = open(os.path.join(logdir, "win-agent.stdout.log"), "a", buffering=1)
+        f = open(os.path.join(logdir, "win-agent.stdout.log"), "a",
+                 buffering=1, encoding="utf-8", errors="replace")
         sys.stdout = f
         sys.stderr = f
 

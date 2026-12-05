@@ -78,13 +78,15 @@ def update_token(token: str) -> None:
         pass
 
 
-def update_host_code(code: str) -> None:
+def update_host_code(code: str, relay_url: str = "") -> None:
     """Persist the final host code (the relay may assign name-2 on collision)
     so later restarts reuse the stable identity."""
     r = read_runtime()
     if r is None:
         return
     r["host_code"] = code
+    if relay_url:
+        r["relay_url"] = relay_url
     try:
         with open(RUNTIME_PATH, "w", encoding="utf-8") as f:
             json.dump(r, f, ensure_ascii=False, indent=2)

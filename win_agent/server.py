@@ -643,13 +643,13 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
         """The relay collided our desired name and assigned `name-2` style:
         persist it — later restarts reuse the assigned identity."""
         host_code_holder["v"] = final_code
-        try:
-            runtime.update_host_code(final_code)
-        except Exception:
-            pass
         nonlocal relay_url
         from .tunnel import relay_http_url
         relay_url = relay_http_url(relay, final_code)
+        try:
+            runtime.update_host_code(final_code, relay_url=relay_url)
+        except Exception:
+            pass
         _announce_connect_info(
             f"Host code assigned by relay: '{final_code}' "
             "(was taken — this is your stable identity now):")
