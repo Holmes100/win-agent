@@ -144,9 +144,9 @@ def main(argv: list[str] | None = None) -> None:
         if err:
             parser.error(f"--host-code: {err}")
         if not args.token:
-            print("NOTE: no --token set — a random one is generated each launch. For a "
-                  "fixed host code behind a relay, set a fixed --token so the code stays "
-                  "re-registerable after restarts.\n", file=sys.stderr)
+            print("NOTE: no --token set — a random one is generated each launch. "
+                  "In relay mode this is fine: the relay issues a client token "
+                  "automatically and this PC memorizes it. Without a relay, a fixed --token keeps client configs valid across restarts.\n", file=sys.stderr)
 
     if sys.platform != "win32" and not args.demo:
         print("WARNING: not running on Windows. PowerShell/CIM tools will likely fail.\n"
