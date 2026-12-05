@@ -59,6 +59,24 @@ def connect_command(host: str, port: int, token: str) -> str:
     return f"URL: {url}\nAuthorization: Bearer {token}"
 
 
+def build_connect_info(lan_url: str, relay_url: str, token: str) -> str:
+    """The agent-facing connect instruction: every reachable URL — LAN first,
+    relay as fallback — and ONE bearer token valid for all of them (the relay
+    issues the token and the PC adopts it as its own, so both hops check the
+    same value). Single-URL setups keep the plain two-line shape."""
+    if lan_url and relay_url:
+        lines = [
+            f"URL (LAN, try first): {lan_url}",
+            f"URL (relay, fallback): {relay_url}",
+            f"Authorization: Bearer {token}",
+            "Try the LAN URL first; if unreachable, use the relay URL. Same token for both.",
+        ]
+    else:
+        url = lan_url or relay_url
+        lines = [f"URL: {url}", f"Authorization: Bearer {token}"]
+    return "\n".join(lines)
+
+
 def _copy_ctypes(text: str) -> bool:
     """Robust ctypes clipboard write. Returns True on success.
 
@@ -112,11 +130,20 @@ def _copy_ctypes(text: str) -> bool:
 
 
 def build_icon(host: str, port: int, token: str, audit_path: str,
-               on_stop: Callable[[], None]):
+               on_stop: Callable[[], None], connect_info_getter=None):
     import webbrowser
     from pystray import Icon, Menu, MenuItem
 
-    connect_cmd = connect_command(host, port, token)
+    def _current_connect_text() -> str:
+        # Live at click time: after the relay issues a token, this yields the
+        # LAN-first/relay-fallback info with the CURRENT token, not the
+        # startup snapshot.
+        if connect_info_getter:
+            try:
+                return connect_info_getter()
+            except Exception:
+                pass
+        return connect_command(host, port, token)
 
     def _open_info(icon, item):
         try:
@@ -144,7 +171,7 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
         MenuItem(f"win-agent  {host}:{port}", None, enabled=False),
         MenuItem(f"token  {token[:6]}……", None, enabled=False),
         Menu.SEPARATOR,
-        MenuItem("Copy connect command", lambda i, it: copy_to_clipboard(connect_cmd), default=True),
+        MenuItem("Copy connect command", lambda i, it: copy_to_clipboard(_current_connect_text()), default=True),
         MenuItem("Copy token", lambda i, it: copy_to_clipboard(token)),
         MenuItem("Open info page", _open_info),
         MenuItem("Show audit log", _show_audit),
@@ -155,10 +182,11 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
 
 
 def run(host: str, port: int, token: str, audit_path: str,
-        on_stop: Callable[[], None]) -> None:
+        on_stop: Callable[[], None], connect_info_getter=None) -> None:
     """Build and run the tray icon. Blocks until the user stops it."""
     global _active_icon
-    icon = build_icon(host, port, token, audit_path, on_stop)
+    icon = build_icon(host, port, token, audit_path, on_stop,
+                      connect_info_getter=connect_info_getter)
     _active_icon = icon
     icon.run()
 

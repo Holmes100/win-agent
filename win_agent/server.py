@@ -225,8 +225,9 @@ def _show_status_popup(host: str, port: int, token: str, stopped_previous: bool,
     without, it is persistent and clicking OK stops the server (the popup is the only UI
     in the no-tray case)."""
     try:
-        from .tray import connect_command, copy_to_clipboard
-        copied = copy_to_clipboard(connect_command(host, port, token))
+        from .tray import build_connect_info, copy_to_clipboard
+        copied = copy_to_clipboard(build_connect_info(
+            f"http://{host}:{port}/mcp", relay_url, token))
     except Exception:
         copied = False
     lines = ["win-agent is running."]
@@ -547,23 +548,26 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
     if relay:
         from .tunnel import relay_http_url
         relay_url = relay_http_url(relay, host_code)
+    lan_url = f"http://{display_host or host}:{port}/mcp"
+    current_token = {"t": ""}
 
     def on_client_token(tok: str) -> None:
+        current_token["t"] = tok
         try:
             runtime.update_relay_token(tok)
         except Exception:
             pass
-        info = f"URL: {relay_url}\nAuthorization: Bearer {tok}"
+        from .tray import build_connect_info, copy_to_clipboard
+        info = build_connect_info(lan_url, relay_url, tok)
         copied = False
         try:
-            from .tray import copy_to_clipboard
             copied = copy_to_clipboard(info)
         except Exception:
             pass
         _safe_print("-" * 64)
         _safe_print("  Relay client token issued/affirmed — put this in your MCP client:")
-        _safe_print(f"    {relay_url}")
-        _safe_print(f'    Header:  "Authorization: Bearer {tok}"')
+        for line in info.splitlines():
+            _safe_print(f"    {line}")
         if copied:
             _safe_print("  (connect info copied to clipboard)")
         _safe_print("-" * 64)
@@ -579,6 +583,7 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
                            relay_passkey=relay_passkey, req_timeout=req_timeout,
                            relay_client_token=prev_client_token,
                            on_client_token=on_client_token)
+    current_token["t"] = token
     relay_url = getattr(getattr(app, "state", None), "relay_url", "") or relay_url
     _print_banner(display_host, port, token, log_path, relay_url)
 
@@ -635,7 +640,9 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
                     daemon=True,
                 ).start()
             try:
-                tray.run(display_host, port, token, log_path, stop)
+                tray.run(display_host, port, token, log_path, stop,
+                 connect_info_getter=lambda: tray.build_connect_info(
+                     lan_url, relay_url, current_token["t"]))
                 return  # user stopped via the tray icon
             except Exception as e:
                 _safe_print(f"[tray unavailable ({e}); serving headless until stopped]")
@@ -653,7 +660,9 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
         from . import tray
         threading.Thread(target=server.run, daemon=True).start()
         try:
-            tray.run(display_host, port, token, log_path, stop)
+            tray.run(display_host, port, token, log_path, stop,
+                 connect_info_getter=lambda: tray.build_connect_info(
+                     lan_url, relay_url, current_token["t"]))
             return
         except Exception as e:
             _safe_print(f"[tray unavailable ({e}); serving headless until killed]")
