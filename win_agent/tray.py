@@ -175,13 +175,13 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
                 pass
         return connect_command(host, port, token)
 
-    def _open_info(icon, item):
+    def _open_info(*_args):
         try:
             webbrowser.open(f"http://127.0.0.1:{port}/")
         except Exception:
             pass
 
-    def _show_audit(icon, item):
+    def _show_audit(*_args):
         import os
         import subprocess
         try:
@@ -190,12 +190,14 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
         except Exception:
             pass
 
-    def _quit(icon, item):
+    def _quit(*_args):
         try:
             on_stop()
         finally:
-            icon.visible = False
-            icon.stop()
+            icon = _active_icon
+            if icon is not None:
+                icon.visible = False
+                icon.stop()
 
     from . import __version__
     items = [
@@ -204,14 +206,14 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
         Menu.SEPARATOR,
     ]
     if setup_fn is not None:
-        def _setup(icon, item):
+        def _setup(*_args):
             setup_fn()
 
         items.append(MenuItem("Setup relay… (name / server / passkey)",
                               _guarded(_setup), default=True))
     items += [
-        MenuItem("Copy connect command", _guarded(lambda i, it: copy_to_clipboard(_current_connect_text()))),
-        MenuItem("Copy token", _guarded(lambda i, it: copy_to_clipboard(token))),
+        MenuItem("Copy connect command", _guarded(lambda *_a: copy_to_clipboard(_current_connect_text()))),
+        MenuItem("Copy token", _guarded(lambda *_a: copy_to_clipboard(token))),
         MenuItem("Open info page", _guarded(_open_info)),
         MenuItem("Show audit log", _guarded(_show_audit)),
     ]
@@ -221,7 +223,7 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
             from . import autostart
             return autostart.is_enabled()
 
-        def _toggle_autostart(icon, item):
+        def _toggle_autostart(*_args):
             from . import autostart
             if autostart.is_enabled():
                 autostart.disable()
@@ -235,13 +237,13 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
             # pystray calls checked= with the menu item as argument
             return bool(auth_state_getter())
 
-        def _toggle_auth(icon, item):
-            auth_toggle_fn(not _auth_enabled())
+        def _toggle_auth(*_args):
+            auth_toggle_fn(not _auth_enabled(*_args))
 
         items.append(MenuItem("Require access token", _guarded(_toggle_auth),
                               checked=_auth_enabled))
     if rotate_token_fn is not None:
-        def _rotate(icon, item):
+        def _rotate(*_args):
             rotate_token_fn()
 
         items.append(MenuItem("Rotate access token (old configs die)", _guarded(_rotate)))
