@@ -371,9 +371,15 @@ def build_app(token: str | None, audit: AuditLog, host: str, port: int,
     # spec-compliant for clients, friendlier to proxies, and required for the
     # relay tunnel (its dispatch buffers whole responses; an SSE stream never
     # "ends" and would 504 every request).
+    #
+    # stateless_http=True: no MCP session bookkeeping — GET /mcp (the optional
+    # server-push SSE channel) then answers 405, which official clients treat
+    # as "not supported" and skip. In stateful mode that GET returns 400 and
+    # streamablehttp-based clients abort the whole connection.
     mcp = FastMCP(
         "win-agent",
         json_response=True,
+        stateless_http=True,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
     register_all(mcp, audit)
