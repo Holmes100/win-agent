@@ -73,7 +73,8 @@ def build_connect_info(lan_url: str, relay_url: str, token: str) -> str:
         ]
     else:
         url = lan_url or relay_url
-        lines = [f"URL: {url}", f"Authorization: Bearer {token}"]
+        lines = ([f"URL: {url}", f"Authorization: Bearer {token}"] if url
+                 else [f"Authorization: Bearer {token}"])
     return "\n".join(lines)
 
 

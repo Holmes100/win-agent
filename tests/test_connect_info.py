@@ -10,7 +10,7 @@ def test_both_urls_lan_first_relay_fallback():
     assert "192.168.1.5" in lines[0] and "LAN" in lines[0] and "try first" in lines[0]
     assert "mcp.example.com" in lines[1] and "fallback" in lines[1]
     assert lines[2] == "Authorization: Bearer tok"
-    assert "try the LAN URL first" in lines[3].lower()
+    assert "try the lan url first" in lines[3].lower()
 
 
 def test_lan_only_plain_two_line_shape():
