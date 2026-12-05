@@ -383,6 +383,25 @@ def make_uvicorn_server(app, host: str, port: int):
     return uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="info"))
 
 
+def serve_stdio(log_path: str | None = None) -> None:
+    """Local-only mode over stdio: the MCP client spawns win-agent as a subprocess.
+
+    No token, no port — the connection never leaves the machine, so it keeps
+    working when the network is down (exactly when a repair agent is needed).
+    The MCP protocol runs on stdout, so any logging goes to stderr.
+    """
+    import os
+
+    log_path = log_path or os.path.join(os.path.expanduser("~"), ".win-agent", "audit.jsonl")
+    audit = AuditLog(log_path)
+    from mcp.server.fastmcp import FastMCP
+
+    mcp = FastMCP("win-agent")
+    register_all(mcp, audit)
+    print(f"[win-agent] stdio mode; audit log: {log_path}", file=sys.stderr)
+    mcp.run(transport="stdio")
+
+
 def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
           log_path: str | None = None, want_tray: bool = False,
           windowed: bool = False) -> None:
