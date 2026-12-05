@@ -10,9 +10,11 @@ and hold that websocket; MCP clients hit ``/host/<host-code>/...`` and every
 request is piped through the registered tunnel as small JSON frames. The relay
 never opens anything inbound on the Windows side and never inspects bodies.
 
-Host codes are persistent: registrations live in ``--hosts-file`` (JSON), so a
-restart keeps the same code->token mapping. A code may be registered with an
-optional owner token; once owned, re-registering requires that token.
+No config files: with no ``--hosts-file`` the relay is fully stateless (codes
+live in memory; PCs reconnect and re-claim their codes within seconds of a
+relay restart). Pass ``--hosts-file <path>`` only if you want code ownership
+to survive restarts even while a PC is offline. A code may be registered with
+an optional owner token; once owned, re-registering requires that token.
 
 Auth model (unchanged end-to-end): the relay forwards ``Authorization`` as-is,
 so the MCP bearer token configured on the Windows side still applies — use one
@@ -41,16 +43,27 @@ from .tunnel import MAX_BODY, filter_request_headers, filter_response_headers, s
 
 
 class RelayState:
-    """Registry of host codes + live tunnels. Pure logic lives in decide_register."""
+    """Registry of host codes + live tunnels. Pure logic lives in decide_register.
 
-    def __init__(self, hosts_file: str, passkey: str = "", req_timeout: float = 3600.0) -> None:
+    ``hosts_file`` is OPTIONAL (default: none). Stateless mode keeps everything
+    in memory — no file is ever written. Host-code ownership then survives
+    reconnects but not relay restarts: after a restart the real PC simply
+    re-registers (its tunnel client reconnects automatically within seconds),
+    so in practice codes stay with their machines. Pass ``--hosts-file`` only
+    if you want ownership to survive relay restarts even when the PC is offline
+    during the restart.
+    """
+
+    def __init__(self, hosts_file: str = "", passkey: str = "",
+                 req_timeout: float = 3600.0) -> None:
         self.hosts_file = hosts_file
         self.passkey = passkey
         self.req_timeout = req_timeout
         self.hosts: dict[str, dict[str, Any]] = {}      # code -> {token_sha256, lan, since}
         self.tunnels: dict[str, WebSocket] = {}         # code -> live ws
         self.pending: dict[str, asyncio.Future] = {}    # req id -> future
-        self._load()
+        if hosts_file:
+            self._load()
 
     def _load(self) -> None:
         try:
@@ -64,6 +77,8 @@ class RelayState:
             self.hosts = {}
 
     def save(self) -> None:
+        if not self.hosts_file:
+            return  # stateless mode: nothing to write, ever
         try:
             os.makedirs(os.path.dirname(os.path.abspath(self.hosts_file)), exist_ok=True)
             tmp = self.hosts_file + ".tmp"
@@ -238,14 +253,15 @@ def serve_relay(host: str = "127.0.0.1", port: int = 8790, hosts_file: str = "",
                 passkey: str = "", req_timeout: float = 3600.0) -> None:
     import uvicorn
 
-    hosts_file = hosts_file or os.path.join(
-        os.path.expanduser("~"), ".win-agent", "relay-hosts.json")
     state = RelayState(hosts_file, passkey=passkey, req_timeout=req_timeout)
     app = build_relay_app(state)
     print("=" * 64)
     print("  win-agent relay (run on a public Ubuntu box)")
     print(f"  listening:  http://{host}:{port}  (put Caddy/nginx in front for TLS)")
-    print(f"  hosts file: {hosts_file}  ({len(state.hosts)} known host codes)")
+    if hosts_file:
+        print(f"  hosts file: {hosts_file}  ({len(state.hosts)} known host codes)")
+    else:
+        print("  hosts file: none (in-memory; PCs re-claim codes on reconnect)")
     print(f"  passkey:    {'set' if passkey else 'NOT set — anyone can register codes!'}")
     print("  agents connect:  wss://<this-host>/_register/<host-code>")
     print("  clients use:     https://<this-host>/host/<host-code>/mcp")

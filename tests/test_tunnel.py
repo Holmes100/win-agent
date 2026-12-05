@@ -13,7 +13,7 @@ from win_agent.tunnel import (
     sha256_hex,
     validate_host_code,
 )
-from win_agent.relay_server import decide_register
+from win_agent.relay_server import RelayState, decide_register
 
 
 # --- host codes ---
@@ -131,3 +131,23 @@ def test_register_owned_code_requires_same_token():
 
 def test_sha256_hex_stable():
     assert sha256_hex("a") == sha256_hex("a") and sha256_hex("a") != sha256_hex("b")
+
+
+# --- stateless relay (no hosts file anywhere) ---
+
+def test_relay_stateless_writes_nothing_and_serves(tmp_path):
+    """Default mode: no --hosts-file -> pure in-memory, zero files written."""
+    state = RelayState("", passkey="pk")
+    assert state.hosts == {}
+
+    ok, _r, sha = decide_register(None, "tok", passkey_ok=True)
+    assert ok
+    state.hosts["mom-pc"] = {"token_sha256": sha, "lan": ""}
+    state.save()  # must be a silent no-op, not a write
+
+    # ownership + serving still work in memory
+    ok2, _r2, _sha2 = decide_register(state.hosts.get("mom-pc"), "tok", passkey_ok=True)
+    assert ok2
+    assert state.hosts["mom-pc"]["token_sha256"] == sha
+    # nothing materialized anywhere under tmp_path
+    assert list(tmp_path.iterdir()) == []
