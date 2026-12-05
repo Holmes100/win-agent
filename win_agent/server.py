@@ -660,8 +660,15 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
         spawn a replacement process and exit (it re-reads config on boot)."""
         from . import appconfig
         from .setup_dialog import relay_setup_dialog
-        new = relay_setup_dialog({"relay": relay, "host-code": host_code,
-                                  "relay-passkey": relay_passkey})
+        try:
+            new = relay_setup_dialog({"relay": relay,
+                                      "host-code": host_code_holder["v"],
+                                      "relay-passkey": relay_passkey})
+        except Exception as e:
+            from .tray import notify
+            notify("win-agent", f"Setup window failed to open: {e}")
+            _safe_print(f"[setup] window failed: {e}")
+            return
         if not new:
             return
         path = appconfig.update_config(new)

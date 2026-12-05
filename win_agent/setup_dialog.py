@@ -25,8 +25,8 @@ def relay_setup_dialog(current: dict) -> dict | None:
     (normalized keys) or None when cancelled / Tk unavailable."""
     try:
         import tkinter as tk
-    except Exception:
-        return None
+    except Exception as e:
+        raise RuntimeError(f"setup window unavailable ({e})") from e
 
     result: dict | None = None
 

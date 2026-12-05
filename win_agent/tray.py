@@ -93,6 +93,18 @@ def build_connect_info(lan_url: str, relay_url: str, token: str,
     return "\n".join(lines)
 
 
+def _guarded(fn):
+    """Menu handlers must NEVER raise: one exception inside a pystray callback
+    can kill the icon's message loop (right-click stops responding)."""
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except Exception:
+            import traceback
+            traceback.print_exc(file=sys.stderr)
+    return wrapper
+
+
 def _copy_ctypes(text: str) -> bool:
     """Robust ctypes clipboard write. Returns True on success.
 
@@ -189,10 +201,18 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
         MenuItem(f"win-agent  {host}:{port}", None, enabled=False),
         MenuItem(f"token  {token[:6]}……", None, enabled=False),
         Menu.SEPARATOR,
-        MenuItem("Copy connect command", lambda i, it: copy_to_clipboard(_current_connect_text()), default=True),
-        MenuItem("Copy token", lambda i, it: copy_to_clipboard(token)),
-        MenuItem("Open info page", _open_info),
-        MenuItem("Show audit log", _show_audit),
+    ]
+    if setup_fn is not None:
+        def _setup(icon, item):
+            setup_fn()
+
+        items.append(MenuItem("Setup relay… (name / server / passkey)",
+                              _guarded(_setup), default=True))
+    items += [
+        MenuItem("Copy connect command", _guarded(lambda i, it: copy_to_clipboard(_current_connect_text()))),
+        MenuItem("Copy token", _guarded(lambda i, it: copy_to_clipboard(token))),
+        MenuItem("Open info page", _guarded(_open_info)),
+        MenuItem("Show audit log", _guarded(_show_audit)),
     ]
     if sys.platform == "win32":
         def _autostart_enabled(*_args):
@@ -207,7 +227,7 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
             else:
                 autostart.enable()  # reproduces THIS launch (args included)
 
-        items.append(MenuItem("Autostart at logon", _toggle_autostart,
+        items.append(MenuItem("Autostart at logon", _guarded(_toggle_autostart),
                               checked=_autostart_enabled))
     if auth_toggle_fn is not None and auth_state_getter is not None:
         def _auth_enabled(*_args):
@@ -217,18 +237,13 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
         def _toggle_auth(icon, item):
             auth_toggle_fn(not _auth_enabled())
 
-        items.append(MenuItem("Require access token", _toggle_auth,
+        items.append(MenuItem("Require access token", _guarded(_toggle_auth),
                               checked=_auth_enabled))
     if rotate_token_fn is not None:
         def _rotate(icon, item):
             rotate_token_fn()
 
-        items.append(MenuItem("Rotate access token (old configs die)", _rotate))
-    if setup_fn is not None:
-        def _setup(icon, item):
-            setup_fn()
-
-        items.append(MenuItem("Setup relay…", _setup))
+        items.append(MenuItem("Rotate access token (old configs die)", _guarded(_rotate)))
     menu = Menu(*items, Menu.SEPARATOR, MenuItem("Stop win-agent", _quit))
     return Icon("win-agent", _icon_image(), "win-agent (running)", menu)
 

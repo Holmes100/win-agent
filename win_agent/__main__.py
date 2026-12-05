@@ -163,7 +163,9 @@ def main(argv: list[str] | None = None) -> None:
     if args.host_code and not args.relay:
         parser.error("--host-code requires --relay (without a relay the machine "
                      "name is only needed at the relay)")
-    if args.relay:
+    if args.relay and args.host_code:
+        # empty host_code is FINE: serve() falls back to the relay-assigned
+        # code from last run, then to the sanitized machine name
         from .tunnel import validate_host_code
         err = validate_host_code(args.host_code)
         if err:
