@@ -141,16 +141,23 @@ win-agent.exe --relay wss://mcp.example.com --host-code mom-pc
     "headers": { "Authorization": "Bearer MYSECRET" } } } }
 ```
 
-The token semantics are **identical LAN vs relay**, and the credential lives
-**on the relay**: on a code's first registration the relay *issues* a random
-**client token**, stores it in its auth file, and hands it to the PC in a
-hello frame. The PC adopts it as its bearer token, persists it, and surfaces
-it — console line, clipboard copy, tray notification, `win-agent info` — so
-you paste the ready-made connect info into your MCP client. From then on the
-relay checks every request against that token **before** anything is tunneled
-(the PC re-checks the same value end-to-end — one credential, enforced on both
-hops). Machines re-register with the memorized token or the relay passkey, and
-the issued token stays stable across restarts, so client configs keep working.
+Two credentials, two distinct jobs:
+
+- **PC access token** (`--token`; default random, `--no-auth` to disable for
+  trusted LANs) — the credential agents use against the PC's tools. Checked
+  by the PC on every request, LAN or relayed.
+- **Relay client token** (issued by the relay at first registration, stored
+  in its auth file) — the **edge/anti-freeload** gate: the relay checks it
+  before tunneling anything, and it protects code claims and re-attaches.
+
+The relay edge accepts EITHER token, so agents use the PC access token
+everywhere — same config on LAN and through the relay. The PC hands you the
+ready-made connect info (console + clipboard + tray + `win-agent info`)
+listing both URLs — LAN first, relay as fallback — with the right credential
+per mode; with `--no-auth` the relay token is marked as applying to the
+relay URL only. Machines re-register with the memorized edge token or the
+relay passkey, and tokens stay stable across restarts, so client configs
+keep working.
 
 ```jsonc
 // what the PC hands you after registering (also copied to its clipboard):
