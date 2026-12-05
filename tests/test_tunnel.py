@@ -33,7 +33,10 @@ def test_register_url_encodes_params():
                              passkey="p k", lan_url="http://192.168.1.5:8765/mcp")
     assert url.startswith("wss://mcp.example.com/_register/mom-pc?")
     assert "client-token=t+k" in url and "passkey=p+k" in url   # urlencoded spaces
-    assert "lan=http%3A%2F%2F192.168.1.5%3A8765%2Fmcp" in url
+    # LAN travels SPLIT (lan-host/lan-port): a url-encoded http%3A%2F%2F… in
+    # the query is an SSRF signature some WAFs 403 on.
+    assert "lan-host=192.168.1.5" in url and "lan-port=8765" in url
+    assert "http%3A" not in url
     assert "v=1" in url
 
 
@@ -122,10 +125,20 @@ def test_register_reconnect_with_issued_token_keeps_it():
     assert ok and tok == first and "issued" not in reason
 
 
-def test_register_wrong_client_token_rejected():
+def test_register_wrong_client_token_needs_passkey():
+    # wrong presented token: rejected WITHOUT passkey...
     _ok, _r, first = _reg(None)
-    ok, reason, _ = _reg({"client_token": first}, presented="wrong-token")
-    assert not ok and "does not match" in reason
+    ok, reason, _ = _reg({"client_token": first}, passkey_set=False,
+                         presented="wrong-token")
+    assert not ok and "taken" in reason
+
+
+def test_register_passkey_reattach_even_with_wrong_token():
+    # ...but WITH the relay passkey it becomes an admin re-attach that KEEPS
+    # the stored token (existing agent configs survive).
+    _ok, _r, first = _reg(None)
+    ok, reason, tok = _reg({"client_token": first}, presented="wrong-token")
+    assert ok and tok == first and "re-attached" in reason
 
 
 def test_register_passkey_reattach_keeps_stored_token():

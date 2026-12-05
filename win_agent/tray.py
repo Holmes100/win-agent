@@ -210,7 +210,8 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
         items.append(MenuItem("Autostart at logon", _toggle_autostart,
                               checked=_autostart_enabled))
     if auth_toggle_fn is not None and auth_state_getter is not None:
-        def _auth_enabled():
+        def _auth_enabled(*_args):
+            # pystray calls checked= with the menu item as argument
             return bool(auth_state_getter())
 
         def _toggle_auth(icon, item):

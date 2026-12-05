@@ -92,7 +92,14 @@ def build_register_url(relay: str, code: str, client_token: str = "",
     if passkey:
         params["passkey"] = passkey
     if lan_url:
-        params["lan"] = lan_url
+        # split, NOT url-encoded whole: an encoded "http%3A%2F%2F..." in the
+        # query is a classic SSRF signature that WAFs (nginx/NPM block-
+        # exploits, cloud gateways) 403 on. LAN URL is always http://host:port/mcp
+        from urllib.parse import urlsplit
+        parts = urlsplit(lan_url)
+        if parts.hostname:
+            params["lan-host"] = parts.hostname
+            params["lan-port"] = parts.port or 80
     return f"{relay}/_register/{quote(code)}?{urlencode(params)}"
 
 
@@ -215,6 +222,11 @@ async def _serve_frame(dispatch: Callable, ws: Any, frame: dict[str, Any],
         pass  # socket died; the reconnect loop will rebuild
 
 
+class _Rejected(Exception):
+    """The relay refused registration (policy) — reconnecting fast cannot fix
+    it; the retry loop backs off harder."""
+
+
 async def run_tunnel(app: Any, relay: str, *, host_code: str,
                      client_token: str = "", passkey: str = "",
                      pc_token: str = "",
@@ -263,6 +275,11 @@ async def run_tunnel(app: Any, relay: str, *, host_code: str,
                     except (ValueError, TypeError):
                         continue
                     kind = frame.get("t")
+                    if kind == "error":
+                        reason = str(frame.get("reason") or "rejected by relay")
+                        log(f"RELAY REJECTED this machine: {reason} — "
+                            f"retrying in {max(backoff, 60):.0f}s")
+                        raise _Rejected(reason)
                     if kind == "hello" and frame.get("client-token"):
                         tok = str(frame["client-token"])
                         log(f"relay client token received ({tok[:6]}…)")
@@ -298,6 +315,9 @@ async def run_tunnel(app: Any, relay: str, *, host_code: str,
                 await serve_until_closed()
             except asyncio.CancelledError:
                 raise
+            except _Rejected:
+                backoff = max(backoff, 60.0)  # policy rejection: back off hard
+                log(f"retrying in {backoff:.0f}s")
             except Exception as e:  # noqa: BLE001 — reconnect on anything
                 log(f"connection failed ({e}); retrying in {backoff:.0f}s")
             if not forever:
@@ -314,6 +334,9 @@ async def run_tunnel(app: Any, relay: str, *, host_code: str,
                 await serve_until_closed()
             except asyncio.CancelledError:
                 raise
+            except _Rejected:
+                backoff = max(backoff, 60.0)  # policy rejection: back off hard
+                log(f"retrying in {backoff:.0f}s")
             except Exception as e:  # noqa: BLE001 — reconnect on anything
                 log(f"connection failed ({e}); retrying in {backoff:.0f}s")
             if not forever:

@@ -140,11 +140,13 @@ def decide_register(existing: dict[str, Any] | None, *, passkey_ok: bool,
     if stored:
         if hmac.compare_digest(stored, presented_client_token or ""):
             return True, "registered", stored
-        if presented_client_token:
-            return False, "client-token does not match this code", ""
-        if passkey_set:
+        if passkey_set and passkey_ok:
+            # admin re-attach: the passkey outranks everything (a reinstalled
+            # PC lost its memorized token; the operator's passkey is the
+            # master key). The STORED token is kept, so existing agent
+            # configs survive untouched.
             return True, "re-attached via relay passkey", stored
-        return False, "host code taken: present its client-token (or set the relay passkey)", ""
+        return False, "host code taken: present its client-token or the relay passkey", ""
     return True, "registered, client token issued", _new_client_token()
 
 
@@ -256,7 +258,10 @@ async def ws_register(websocket: WebSocket) -> None:
 
     await websocket.accept()
     pc_token_sha = sha256_hex(qp.get("pc-token", "")) if qp.get("pc-token") else ""
-    state.register(final, websocket, client_token, qp.get("lan", ""),
+    lan = qp.get("lan", "")
+    if qp.get("lan-host"):
+        lan = f"http://{qp.get('lan-host')}:{qp.get('lan-port') or 80}/mcp"
+    state.register(final, websocket, client_token, lan,
                    pc_token_sha256=pc_token_sha)
     # Hand the issued client token to the PC — it adopts this as its MCP
     # bearer token and surfaces it for the agent's config ("copy connect
