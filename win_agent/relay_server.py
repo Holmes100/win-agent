@@ -227,9 +227,16 @@ async def ws_register(websocket: WebSocket) -> None:
         return
     qp = websocket.query_params
     presented = qp.get("client-token", "")
+    if os.environ.get("WIN_AGENT_RELAY_DEBUG"):
+        print(f"[relay][dbg] register '{code}': presented={'yes' if presented else 'no'} "
+              f"passkey_ok={state.passkey_ok(qp.get('passkey', ''))} "
+              f"passkey_set={bool(state.passkey)} "
+              f"known_codes={sorted(state.hosts)}")
 
     # Resolve the final code: keep / fresh / rename / auto-suffix on collision.
     final, mode = resolve_code(state.hosts, code, presented)
+    if os.environ.get("WIN_AGENT_RELAY_DEBUG"):
+        print(f"[relay][dbg] resolved '{code}' -> '{final}' mode={mode}")
     if mode == "taken":
         with contextlib.suppress(Exception):
             await websocket.close(code=1008, reason="no free variants of this code")
@@ -242,6 +249,9 @@ async def ws_register(websocket: WebSocket) -> None:
         passkey_ok=state.passkey_ok(qp.get("passkey", "")),
         passkey_set=bool(state.passkey),
         presented_client_token=presented)
+    if os.environ.get("WIN_AGENT_RELAY_DEBUG"):
+        print(f"[relay][dbg] decide ok={ok} reason={reason!r} "
+              f"token={client_token[:8]}...")
     if not ok:
         with contextlib.suppress(Exception):
             await websocket.close(code=1008, reason=reason)

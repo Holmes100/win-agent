@@ -319,7 +319,8 @@ async def run_tunnel(app: Any, relay: str, *, host_code: str,
                 backoff = max(backoff, 60.0)  # policy rejection: back off hard
                 log(f"retrying in {backoff:.0f}s")
             except Exception as e:  # noqa: BLE001 — reconnect on anything
-                log(f"connection failed ({e}); retrying in {backoff:.0f}s")
+                log(f"connection failed ({e}) [relay={relay}]; "
+                    f"retrying in {backoff:.0f}s")
             if not forever:
                 return
             await asyncio.sleep(backoff)
@@ -338,7 +339,8 @@ async def run_tunnel(app: Any, relay: str, *, host_code: str,
                 backoff = max(backoff, 60.0)  # policy rejection: back off hard
                 log(f"retrying in {backoff:.0f}s")
             except Exception as e:  # noqa: BLE001 — reconnect on anything
-                log(f"connection failed ({e}); retrying in {backoff:.0f}s")
+                log(f"connection failed ({e}) [relay={relay}]; "
+                    f"retrying in {backoff:.0f}s")
             if not forever:
                 return
             await asyncio.sleep(backoff)
