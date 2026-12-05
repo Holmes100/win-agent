@@ -553,7 +553,7 @@ def serve(host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
             runtime.update_relay_token(tok)
         except Exception:
             pass
-        info = f"URL:  {relay_url}\nHeader:  Authorization: Bearer {tok}"
+        info = f"URL: {relay_url}\nAuthorization: Bearer {tok}"
         copied = False
         try:
             from .tray import copy_to_clipboard
