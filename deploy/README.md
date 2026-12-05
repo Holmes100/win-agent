@@ -31,33 +31,36 @@ the relay on 127.0.0.1:8790 — agents and clients use plain https URLs.
 
 ## 4. Use it
 
-On each Windows PC (flags only — no config file; bake them into a shortcut or
-a logon scheduled task):
+On each Windows PC — no token to invent: the relay issues the client
+credential on first registration and the PC hands it to you (console line +
+clipboard copy + tray notification, also recoverable with `win-agent info`).
+Flags only, no config file; bake them into a shortcut or logon scheduled task:
 
 ```powershell
-win-agent.exe --relay wss://mcp.example.com --host-code mom-pc --token <fixed-secret>
+win-agent.exe --relay wss://mcp.example.com --host-code mom-pc --relay-passkey <relay-passkey>
 ```
 
-From any agent, anywhere — the same two fields every MCP client takes:
+Then copy the connect info the PC shows you into any MCP client:
 
 ```jsonc
 { "mcpServers": { "win-agent-mom-pc": {
     "type": "http", "url": "https://mcp.example.com/host/mom-pc/mcp",
-    "headers": { "Authorization": "Bearer <fixed-secret>" } } } }
+    "headers": { "Authorization": "Bearer <issued-by-relay>" } } } }
 ```
 
 Rules of thumb:
 
-- **Host codes are permanent in practice.** By default the relay is fully
-  stateless (no files): after a relay restart, each PC's tunnel reconnects
-  automatically within seconds and re-claims its code. The first registration
-  with a token owns the code while it lives; later registrations must present
-  the same token. Optionally pass `--hosts-file <path>` to persist ownership
-  across relay restarts even when a PC is offline during the restart.
-- **Use a fixed `--token`** on relayed machines (a random per-launch token
-  would invalidate the client config on every restart).
-- The MCP token still applies end-to-end (Authorization is forwarded
-  untouched) — same semantics on LAN and relay.
+- **Credentials live on the relay.** `--passkey` gates machine registration;
+  the client token per code is ISSUED by the relay at first registration,
+  stored in `~/.win-agent/relay-auth.json`, and enforced on every client
+  request before anything is tunneled (the PC re-checks it end-to-end).
+- **Tokens survive restarts on both sides.** The PC memorizes its token (and
+  re-presents it when reconnecting); the relay keeps issuing the same one.
+  Reinstalled a PC? Re-register with the relay passkey and the stored client
+  token stays valid, so client configs don't change.
+- **Running the relay stateless** (`--auth-file ""`) rotates client tokens on
+  every relay restart — PCs learn the new one automatically, but already-
+  deployed client configs must be updated.
 - LAN-first: `/host/<code>/info` reports the machine's advertised LAN URL;
   when the agent client is on the same network, that direct URL is faster.
   The relay URL always works either way.

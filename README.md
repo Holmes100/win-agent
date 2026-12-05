@@ -127,8 +127,11 @@ agent ──> https://mcp.example.com/host/mom-pc/mcp ──> relay (Ubuntu VPS)
 ```
 
 ```powershell
-# On the Windows PC (host code is permanent; use a fixed --token):
-win-agent.exe --relay wss://mcp.example.com --host-code mom-pc --token MYSECRET
+# On the Windows PC — no token needed: the relay issues one on first
+# registration and the PC surfaces it for your MCP client.
+win-agent.exe --relay wss://mcp.example.com --host-code mom-pc
+# If the relay runs with --passkey, register machines with:
+#   ... --relay-passkey <the-relay-passkey>
 ```
 
 ```jsonc
@@ -138,19 +141,29 @@ win-agent.exe --relay wss://mcp.example.com --host-code mom-pc --token MYSECRET
     "headers": { "Authorization": "Bearer MYSECRET" } } } }
 ```
 
-The token semantics are **identical LAN vs relay**: the relay forwards
-`Authorization` untouched, so the MCP bearer token still gates access (set a
-fixed one, or skip it — your choice, either way works on both paths). When the
-agent client is on the same LAN, `GET /host/<code>/info` reports the machine's
-direct LAN URL — try that first for speed; the relay URL always works.
+The token semantics are **identical LAN vs relay**, and the credential lives
+**on the relay**: on a code's first registration the relay *issues* a random
+**client token**, stores it in its auth file, and hands it to the PC in a
+hello frame. The PC adopts it as its bearer token, persists it, and surfaces
+it — console line, clipboard copy, tray notification, `win-agent info` — so
+you paste the ready-made connect info into your MCP client. From then on the
+relay checks every request against that token **before** anything is tunneled
+(the PC re-checks the same value end-to-end — one credential, enforced on both
+hops). Machines re-register with the memorized token or the relay passkey, and
+the issued token stays stable across restarts, so client configs keep working.
 
-Setting up the relay side is one service + one Caddy line — full walkthrough in
-[`deploy/README.md`](deploy/README.md). The relay requires its own passkey for
-registrations (so strangers can't squat codes on your VPS). **Still zero config
-files**: by default the relay keeps host codes in memory only — after a relay
-restart, each PC's tunnel reconnects automatically (seconds) and re-claims its
-code. Pass `--hosts-file` only if you want ownership to survive restarts even
-while a PC is offline.
+```jsonc
+// what the PC hands you after registering (also copied to its clipboard):
+{ "mcpServers": { "win-agent-mom-pc": {
+    "type": "http", "url": "https://mcp.example.com/host/mom-pc/mcp",
+    "headers": { "Authorization": "Bearer <issued-by-relay>" } } } }
+```
+
+When the agent client is on the same LAN, `GET /host/<code>/info` reports the
+machine's direct LAN URL — try that first for speed; the relay URL always
+works. Setting up the relay side is one service + one Caddy line — full
+walkthrough in [`deploy/README.md`](deploy/README.md). Set the relay's
+`--passkey`, or anyone who finds your relay can register unused codes.
 
 ### Configuration: flags first, zero files by default
 
@@ -266,8 +279,9 @@ PowerShell/cmd. Use it when no curated tool fits.
 
 - One-time bearer token gates `/mcp` (header **or** `?token=` for browsers);
   in stdio mode nothing is exposed over the network at all; in relay mode the
-  PC only dials OUT (no inbound port) and the same bearer token applies
-  end-to-end, plus the relay's own registration passkey/ownership.
+  PC only dials OUT (no inbound port) and the credential is issued & stored on
+  the relay, enforced there BEFORE tunneling and re-checked end-to-end by the
+  PC.
 - **No per-action approval** — the server trusts its authenticated caller.
 - Every write + `run_command` is appended to `~/.win-agent/audit.jsonl`
   (timestamp, tool, exact command, args, result).
