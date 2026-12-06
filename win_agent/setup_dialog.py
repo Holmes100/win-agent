@@ -51,18 +51,29 @@ def relay_setup_dialog(current: dict) -> dict | None:
     note.grid(row=len(FIELDS), column=0, columnspan=2, padx=12, pady=(8, 0),
               sticky="w")
 
-    def _save() -> None:
+    def _save(*_args) -> None:
         nonlocal result
         result = {k: e.get().strip() for k, e in entries.items() if e.get().strip()}
         root.destroy()
 
-    def _cancel() -> None:
+    def _cancel(*_args) -> None:
         root.destroy()
 
     btns = tk.Frame(root)
     btns.grid(row=len(FIELDS) + 1, column=0, columnspan=2, pady=12)
-    tk.Button(btns, text="Save & restart", width=16, command=_save).pack(side="left", padx=8)
+    save_btn = tk.Button(btns, text="Save & restart", width=16, command=_save,
+                         default=tk.ACTIVE)
+    save_btn.pack(side="left", padx=8)
     tk.Button(btns, text="Cancel", width=12, command=_cancel).pack(side="left", padx=8)
+
+    # Keyboard: Enter = save & restart, Esc = cancel, Tab walks the fields.
+    root.bind("<Return>", _save)
+    root.bind("<KP_Enter>", _save)   # numpad Enter
+    root.bind("<Escape>", _cancel)
+
+    if entries:
+        first = next(iter(entries.values()))
+        first.focus_set()
 
     root.protocol("WM_DELETE_WINDOW", _cancel)
     root.mainloop()
