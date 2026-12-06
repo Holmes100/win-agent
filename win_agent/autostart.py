@@ -31,19 +31,21 @@ def is_enabled(value_name: str = VALUE_NAME) -> bool:
     return bool(current_command(value_name))
 
 
-def current_launch_command_line() -> str:
-    """Rebuild this launch as a quotable command line.
+def launch_argv() -> list[str]:
+    """Rebuild this launch as an argv list.
 
-    Frozen exe: ``<exe> <args…>``. From source: ``<python> -m win_agent <args…>``
+    Frozen exe: ``[exe, args…]``. From source: ``[python, -m, win_agent, args…]``
     (argv[0] points at __main__.py, which only works with package context).
     """
-    from subprocess import list2cmdline
-
     if getattr(sys, "frozen", False):
-        argv = [sys.executable] + sys.argv[1:]
-    else:
-        argv = [sys.executable, "-m", "win_agent"] + sys.argv[1:]
-    return " ".join(list2cmdline(a) for a in argv)
+        return [sys.executable] + sys.argv[1:]
+    return [sys.executable, "-m", "win_agent"] + sys.argv[1:]
+
+
+def current_launch_command_line() -> str:
+    """Rebuild this launch as a quotable command line."""
+    from subprocess import list2cmdline
+    return " ".join(list2cmdline(a) for a in launch_argv())
 
 
 def enable(args: str | None = None, value_name: str = VALUE_NAME) -> bool:

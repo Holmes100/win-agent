@@ -200,8 +200,11 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
                 icon.stop()
 
     from . import __version__
+    from . import elevate
+    _admin_badge = (" [admin]" if sys.platform == "win32"
+                    and elevate.is_elevated() else "")
     items = [
-        MenuItem(f"win-agent v{__version__}  {host}:{port}", None, enabled=False),
+        MenuItem(f"win-agent v{__version__}{_admin_badge}  {host}:{port}", None, enabled=False),
         MenuItem(f"token  {token[:6]}……", None, enabled=False),
         Menu.SEPARATOR,
     ]
@@ -218,19 +221,30 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
         MenuItem("Show audit log", _guarded(_show_audit)),
     ]
     if sys.platform == "win32":
+        admin = elevate.is_elevated()
+
         def _autostart_enabled(*_args):
             # pystray calls checked= with the menu item as argument
             from . import autostart
-            return autostart.is_enabled()
+            return autostart.is_enabled() or elevate.scheduled_autostart_enabled()
 
         def _toggle_autostart(*_args):
+            # elevated instance -> logon task with /RL HIGHEST (autostarts as
+            # admin); unelevated -> plain HKCU Run key
             from . import autostart
+            if elevate.scheduled_autostart_enabled():
+                elevate.scheduled_autostart_remove()
             if autostart.is_enabled():
                 autostart.disable()
+            elif admin:
+                elevate.scheduled_autostart_register(
+                    autostart.current_launch_command_line())
             else:
                 autostart.enable()  # reproduces THIS launch (args included)
 
-        items.append(MenuItem("Autostart at logon", _guarded(_toggle_autostart),
+        items.append(MenuItem("Autostart at logon"
+                              + (" (elevated)" if admin else ""),
+                              _guarded(_toggle_autostart),
                               checked=_autostart_enabled))
     if auth_toggle_fn is not None and auth_state_getter is not None:
         def _auth_enabled(*_args):
@@ -242,6 +256,17 @@ def build_icon(host: str, port: int, token: str, audit_path: str,
 
         items.append(MenuItem("Require access token", _guarded(_toggle_auth),
                               checked=_auth_enabled))
+    if sys.platform == "win32":
+        if admin:
+            items.append(MenuItem("Running as administrator", None, enabled=False))
+        else:
+            def _restart_admin(*_args):
+                # ONE UAC prompt: the elevated copy takes over the port and
+                # this unelevated instance exits via port takeover.
+                elevate.relaunch_as_admin()
+
+            items.append(MenuItem("Restart as administrator… (one UAC)",
+                                  _guarded(_restart_admin)))
     if rotate_token_fn is not None:
         def _rotate(*_args):
             rotate_token_fn()
