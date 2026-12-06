@@ -195,6 +195,15 @@ win-agent autostart off
 **Tokens persist across restarts:** a token you didn't specify is generated
 once and reused from the runtime state — client configs survive restarts.
 
+**Administrator rights:** uninstallers and system repairs need admin. The
+tray menu's **"Restart as administrator… (one UAC)"** relaunches win-agent
+elevated — you accept UAC ONCE, and everything afterwards (including the
+agent's own repairs and silent MSI uninstalls) runs without further
+prompts. The tray title shows **[admin]** while elevated. The Autostart
+toggle adapts too: an elevated instance registers a logon Task Scheduler
+task with `/RL HIGHEST` (the HKCU Run key cannot start programs elevated),
+so it comes back as admin after reboot.
+
 **Rotation ("change the lock"):** the tray menu's **Rotate access token**
 button hot-swaps the credential while running — old configs die instantly,
 the new token is persisted, the relay's registered hash updates via
