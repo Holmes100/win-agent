@@ -180,7 +180,11 @@ def make_forwarder(forward_url: str = "", app: Any = None,
     if forward_url:
         import httpx
 
-        client = httpx.AsyncClient(base_url=forward_url, timeout=req_timeout)
+        # trust_env=False: this hop is loopback to OUR OWN local server — it
+        # must never be routed through a system/env proxy (Clash TUN & friends
+        # turned loopback POSTs into 301/502 garbage on a live deployment).
+        client = httpx.AsyncClient(base_url=forward_url, timeout=req_timeout,
+                                   trust_env=False)
 
         async def via_http(method: str, path: str, headers: dict[str, str],
                            body: bytes):
