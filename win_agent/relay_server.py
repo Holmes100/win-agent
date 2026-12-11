@@ -339,7 +339,7 @@ async def host_info(request: Request) -> Response:
 
 async def forward(request: Request) -> Response:
     code = request.path_params.get("code", "")
-    sub = request.path_params.get("path", "")
+    sub = request.path_params.get("path", "").rstrip("/")
     state: RelayState = request.app.state.relay
     ws = state.tunnels.get(code)
     if ws is None:
@@ -411,13 +411,15 @@ async def healthz(request: Request) -> Response:
 
 
 def build_relay_app(state: RelayState) -> Starlette:
-    app = Starlette(routes=[
-        WebSocketRoute("/_register/{code}", ws_register),
-        Route("/host/{code}/info", host_info, methods=["GET"]),
-        Route("/host/{code}/{path:path}", forward,
-              methods=["GET", "POST", "DELETE", "PUT", "PATCH", "OPTIONS"]),
-        Route("/healthz", healthz, methods=["GET"]),
-    ])
+    app = Starlette(
+        routes=[
+            WebSocketRoute("/_register/{code}", ws_register),
+            Route("/host/{code}/info", host_info, methods=["GET"]),
+            Route("/host/{code}/{path:path}", forward,
+                  methods=["GET", "POST", "DELETE", "PUT", "PATCH", "OPTIONS"]),
+            Route("/healthz", healthz, methods=["GET"]),
+        ],
+    )
     app.state.relay = state
     return app
 

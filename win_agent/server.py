@@ -25,12 +25,46 @@ def _display_host(host: str) -> str:
     """A browsable/shareable host: the machine's LAN IP when binding to 0.0.0.0.
 
     ``0.0.0.0`` is a bind wildcard, not an address a browser or a peer can open
-    (browsers reject it with ERR_ADDRESS_INVALID), so for display/copy we resolve
-    the actual local IPv4.
+    (browsers reject it with ERR_ADDRESS_INVALID), so for display/copy we pick
+    the best real LAN IPv4.
+
+    TUN/VPN gotcha: proxy clients (Clash/Mihomo TUN, ZeroTier) add virtual
+    adapters whose default-route address (198.18.0.0/15 fake-ip) or CGNAT
+    range (100.64/10) would win a naive "default route" probe but is
+    unroutable from other hosts — such ranges are ranked last.
     """
     if host not in ("0.0.0.0", "::", ""):
         return host
+    import ipaddress
     import socket
+
+    def rank(ip: str) -> int:
+        try:
+            a = ipaddress.ip_address(ip)
+        except ValueError:
+            return 95
+        if a.is_loopback or a.is_link_local:
+            return 95
+        if a in ipaddress.ip_network("198.18.0.0/15"):
+            return 92  # TUN fake-ip range (Clash/Mihomo)
+        if a in ipaddress.ip_network("100.64.0.0/10"):
+            return 80  # CGNAT (some ZeroTier/CGN setups)
+        if a.version == 4 and a.is_private:
+            return 10  # real LAN — best
+        return 50  # public IP
+
+    cands: list[str] = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip not in cands:
+                cands.append(ip)
+    except OSError:
+        pass
+    if cands:
+        best = min(cands, key=rank)
+        if rank(best) < 90:
+            return best
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.connect(("8.8.8.8", 80))  # no packets; just selects the LAN interface
