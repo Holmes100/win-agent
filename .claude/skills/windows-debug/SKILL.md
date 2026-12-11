@@ -13,7 +13,22 @@ that exposes structured tools (`get_*`, `restart_service`, `run_command`, …).
 ## Prerequisite
 A win-agent MCP server must be connected. You'll see tools like `get_system_info`
 and `get_bugcheck_events`. If they're absent, tell the user to start win-agent on
-the PC and add it:
+the PC and add it.
+
+## MCP endpoint failover order (use in this sequence)
+The PC exposes two endpoints for the SAME tools — always try in this order:
+
+1. **LAN URL** — `http://<windows-lan-ip>:8765/mcp` (from the connect info the
+   tray copies). Fastest; only reachable from the same network as the PC.
+2. **Relay URL** — `https://winmcp.luqinyu.com/host/<host-code>/mcp` (host code
+   = the PC's name; works from anywhere through the relay server).
+
+Both accept the same `Authorization: Bearer <token>` header. **Try LAN first;
+if it times out or refuses, switch to the relay URL.** If BOTH fail, check in
+order: (a) is win-agent running on the PC (tray icon), (b) is the relay up
+(`https://winmcp.luqinyu.com/healthz`), (c) token mismatch (401 = wrong or
+missing Bearer; 403/301 = blocked at proxy, (d) port 8765 on the PC occupied
+by another service (`netstat -ano | findstr :8765` on the PC).
 
 ```
 claude mcp add --transport http win-agent http://<windows-ip>:8765/mcp \
