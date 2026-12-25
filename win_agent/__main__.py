@@ -189,6 +189,13 @@ def main(argv: list[str] | None = None) -> None:
         else:
             print("[autostart] not supported on this platform", file=sys.stderr)
 
+    # clear the deck: any previous instance (old port, hung tunnel) would
+    # otherwise answer relay traffic in rotation with a possibly stale build
+    from .instances import terminate_previous
+    killed = terminate_previous()
+    if killed:
+        print(f"terminated previous instance(s): pids {killed}")
+
     # stdio local mode: protocol on stdout, so it cannot run in a windowed .exe
     # (no stdio pipes) — that combination is a hard error, not a fallback.
     if args.transport == "stdio":
