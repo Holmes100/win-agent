@@ -434,6 +434,11 @@ def build_app(token: str | None, audit: AuditLog, host: str, port: int,
         "win-agent",
         json_response=True,
         stateless_http=True,
+        # the SDK's transport-security middleware caps request bodies at 4 MiB
+        # by default (DNS-rebinding guard) — that 413'd every large tool call
+        # relayed through winmcp.luqinyu.com (2026-12-26). Match the tunnel's
+        # 8 MiB frame budget with headroom.
+        max_request_body_size=32 * 1024 * 1024,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
     register_all(mcp, audit)
