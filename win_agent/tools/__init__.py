@@ -5,6 +5,7 @@ from __future__ import annotations
 from . import (
     command,
     events,
+    files,
     fixes,
     minidump_tool,
     network,
@@ -32,6 +33,7 @@ _MODULES = [
     restore,
     storage,
     wupdate,
+    files,
     command,
 ]
 
