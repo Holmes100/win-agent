@@ -189,12 +189,19 @@ def main(argv: list[str] | None = None) -> None:
         else:
             print("[autostart] not supported on this platform", file=sys.stderr)
 
-    # clear the deck: any previous instance (old port, hung tunnel) would
-    # otherwise answer relay traffic in rotation with a possibly stale build
-    from .instances import terminate_previous
+    # single-instance arbitration: win the mutex or exit quietly. Killing
+    # rivals from the startup path caused mutual-assured-destruction loops
+    # when two instances started together (2026-12-26 HP: the tunnel flapped
+    # forever because each side terminated the other).
+    from .instances import acquire_singleton, terminate_previous
+    mutex = acquire_singleton()
+    if mutex is None:
+        print("another win-agent instance is already running — exiting "
+              "without disturbing it")
+        return
     killed = terminate_previous()
     if killed:
-        print(f"terminated previous instance(s): pids {killed}")
+        print(f"cleaned up leftover instance(s): pids {killed}")
 
     # stdio local mode: protocol on stdout, so it cannot run in a windowed .exe
     # (no stdio pipes) — that combination is a hard error, not a fallback.
