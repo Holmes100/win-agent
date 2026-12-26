@@ -24,6 +24,97 @@ MATCH_NAMES = {"win-agent.exe"}
 GRACE_SECONDS = 5
 
 
+def stop_all_others(protect: Optional[set] = None) -> list[int]:
+    """Terminate every win-agent process except the protected pids.
+
+    ``stop`` subcommand entry: kills onefile parent+child pairs, orphans and
+    other instances — everything matching the image name. Access-denied
+    stragglers (elevated) are skipped with a note in the returned report.
+    """
+    import psutil
+
+    protect = protect or set()
+    killed: list[int] = []
+    denied: list[int] = []
+    for proc in psutil.process_iter(["pid", "name"]):
+        try:
+            pid = proc.info["pid"]
+            name = (proc.info["name"] or "").lower()
+            if pid in protect or name not in MATCH_NAMES:
+                continue
+            proc.terminate()
+            killed.append(pid)
+        except psutil.AccessDenied:
+            denied.append(proc.info["pid"])
+        except psutil.Error:
+            continue
+    for pid in denied:
+        try:
+            psutil.Process(pid).kill()
+            killed.append(pid)
+        except psutil.Error:
+            continue
+    return killed
+
+
+def self_update(url: str, sha256_hex: Optional[str] = None,
+                fetch: Optional[Any] = None) -> dict[str, Any]:
+    """Download a new exe from ``url``, swap it with the running one and
+    relaunch. The old image is renamed aside (never deleted), so a rollback
+    is always one rename away.
+
+    ``fetch(url, dest)`` is injectable for tests; the default uses urllib
+    with proxies disabled (fleet machines talk to the relay directly).
+    """
+    import subprocess
+    import urllib.request
+
+    if not getattr(sys, "frozen", False):
+        return {"error": "self-update requires the frozen exe (frozen builds only)"}
+    exe = sys.executable
+    dest_new = exe + ".update"
+
+    def default_fetch(u: str, dest: str) -> None:
+        # proxies disabled: fleet machines reach the relay directly, and a
+        # system proxy (Clash et al) only ever breaks this hop
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(u, timeout=1800) as resp, open(dest, "wb") as out:
+            while True:
+                blk = resp.read(1 << 20)
+                if not blk:
+                    break
+                out.write(blk)
+
+    fetch = fetch or default_fetch
+    fetch(url, dest_new)
+    size = os.path.getsize(dest_new)
+    if size < 1_000_000:
+        os.remove(dest_new)
+        return {"error": "downloaded file too small", "bytes": size}
+    digest = _sha256_file(dest_new)
+    if sha256_hex and digest != sha256_hex.strip().lower():
+        os.remove(dest_new)
+        return {"error": "sha256 mismatch", "expected": sha256_hex, "got": digest}
+
+    # stop every OTHER instance (they hold image locks on the exe)
+    stop_all_others(protect={os.getpid()})
+    time.sleep(1)
+
+    # rename-away swap: renaming a running image is legal on Windows, which
+    # is exactly why we never overwrite in place
+    bak = exe + ".bak"
+    if os.path.exists(bak):
+        os.remove(bak)
+    os.rename(exe, bak)
+    os.replace(dest_new, exe)
+
+    # relaunch detached (the new instance acquires the singleton mutex itself)
+    subprocess.Popen([exe], cwd=os.path.dirname(exe),
+                     creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+    return {"ok": True, "bytes": size, "sha256": digest,
+            "backup": bak, "relaunched": True}
+
+
 def acquire_singleton(k32: Optional[Any] = None) -> Optional[Any]:
     """Create the single-instance mutex.
 

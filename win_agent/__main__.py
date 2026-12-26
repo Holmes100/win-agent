@@ -16,6 +16,33 @@ def main(argv: list[str] | None = None) -> None:
         print_runtime_info()
         return
 
+    # Subcommand: `win-agent stop` — kill every other win-agent process.
+    # Dispatched BEFORE the single-instance mutex on purpose: it must work
+    # even when a running instance holds that mutex.
+    if raw and raw[0] == "stop":
+        from .instances import stop_all_others
+        killed = stop_all_others(protect={os.getpid()})
+        if killed:
+            print(f"terminated {len(killed)} win-agent process(es): {killed}")
+        else:
+            print("no other win-agent processes found")
+        return
+
+    # Subcommand: `win-agent update <url> [sha256]` — download a new exe,
+    # stop siblings, swap (old renamed to .bak) and relaunch. Never touches
+    # the singleton mutex (must work while another instance holds it).
+    if raw and raw[0] == "update":
+        from .instances import self_update
+        url = raw[1] if len(raw) > 1 else ""
+        want = raw[2] if len(raw) > 2 else None
+        if not url:
+            print("usage: win-agent update <url> [sha256]")
+            return
+        print(f"self-update from {url} ...")
+        r = self_update(url, want)
+        print(f"self-update: {r}")
+        return
+
     # Subcommand: `win-agent autostart off|status` — manage the HKCU Run entry.
     # Turning it ON happens via the `--autostart` launch flag (it registers the
     # exact command line you launched with) or the tray menu toggle.
