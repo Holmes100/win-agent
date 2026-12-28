@@ -149,7 +149,7 @@ def _real_run(command: str, shell: str, timeout: float) -> CommandResult:
             argv,
             capture_output=True,
             text=True,
-            encoding="utf-8",
+            encoding="utf-8-sig",  # PS2 emits a UTF-8 BOM on stdout; strip it
             errors="replace",
             timeout=timeout,
             env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8"},
