@@ -48,7 +48,12 @@ class CommandResult:
 def _build_argv(command: str, shell: str) -> list[str]:
     if shell == "powershell":
         exe = "powershell.exe" if IS_WINDOWS else "pwsh"
-        return [exe, "-NoProfile", "-NonInteractive", "-Command", command]
+        # Force UTF-8 console output so Chinese/special chars survive the pipe
+        wrapped = (
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+            + command
+        )
+        return [exe, "-NoProfile", "-NonInteractive", "-Command", wrapped]
     if shell == "cmd":
         return ["cmd.exe", "/C", command]
     # treat anything else as a posix shell (useful on the dev box)
@@ -57,11 +62,18 @@ def _build_argv(command: str, shell: str) -> list[str]:
 
 def _real_run(command: str, shell: str, timeout: float) -> CommandResult:
     import subprocess
+    import sys
 
     argv = _build_argv(command, shell)
     try:
         proc = subprocess.run(
-            argv, capture_output=True, text=True, timeout=timeout
+            argv,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8"},
         )
         return CommandResult(
             command=" ".join(argv),
