@@ -55,35 +55,55 @@ class CommandResult:
 # guards skip everything when the real cmdlets exist).
 _PS2_POLYFILL = r"""
 if (-not (Get-Command ConvertTo-Json -ErrorAction SilentlyContinue)) {
-    Add-Type -AssemblyName System.Web.Extensions 2>$null
-    # Normalize PSObjects (Select-Object output) to hashtables and unwrap
-    # collections — JavaScriptSerializer only speaks dicts/lists/scalars.
-    function global:_JsonNorm($v) {
-        if ($v -is [System.Management.Automation.PSCustomObject]) {
-            $h = @{}
-            foreach ($p in $v.PSObject.Properties) { $h[$p.Name] = _JsonNorm $p.Value }
-            return $h
+    # Hand-rolled JSON writer for PS 2.0. JavaScriptSerializer is unusable
+    # here: PS2 wraps every value in a PSObject and the serializer walks the
+    # whole .NET graph (circular refs on PSParameterizedProperty). This
+    # writer unwraps BaseObject first and only ever reads user properties.
+    function global:_JsonEsc($s) {
+        $s = [string]$s
+        $s = $s.Replace('\', '\\').Replace('"', '\"')
+        $s = $s.Replace("`r", '\r').Replace("`n", '\n').Replace("`t", '\t')
+        return '"' + $s + '"'
+    }
+    function global:_JsonVal($v) {
+        if ($null -eq $v) { return 'null' }
+        if ($v -is [System.DateTime]) { return _JsonEsc ($v.ToString('yyyy-MM-ddTHH:mm:sszzz')) }
+        if ($v -is [bool]) { if ($v) { return 'true' } else { return 'false' } }
+        if ($v -is [int] -or $v -is [long] -or $v -is [double] -or $v -is [decimal] -or $v -is [single]) { return [string]$v }
+        if ($v -is [enum]) { return _JsonEsc $v.ToString() }
+        if ($v -is [string]) { return _JsonEsc $v }
+        # strip the PSObject wrapper (PS2 wraps everything) — but keep
+        # adapted PSCustomObject-backed objects intact: their BaseObject is
+        # an EMPTY internal PSCustomObject while the wrapper's own
+        # PSObject.Properties holds the selected NoteProperties.
+        $b = $v.PSObject.BaseObject
+        if ($null -ne $b -and -not ($b -is [System.Management.Automation.PSCustomObject]) -and "$b" -ne "$v") { return _JsonVal $b }
+        if ($v -is [System.Collections.IDictionary]) {
+            $parts = @()
+            foreach ($k in $v.Keys) { $parts += (_JsonEsc ([string]$k)) + ':' + (_JsonVal $v[$k]) }
+            return '{' + [string]::Join(',', $parts) + '}'
         }
-        if ($v -is [System.Collections.IEnumerable] -and -not ($v -is [string])) {
-            $a = @()
-            foreach ($e in $v) { $a += ,(_JsonNorm $e) }
-            return $a
+        if ($v -is [System.Collections.IEnumerable]) {
+            $parts = @()
+            foreach ($e in $v) { $parts += (_JsonVal $e) }
+            return '[' + [string]::Join(',', $parts) + ']'
         }
-        return $v
+        $parts = @()
+        foreach ($p in $v.PSObject.Properties) {
+            if ($p -is [System.Management.Automation.PSParameterizedProperty]) { continue }
+            $parts += (_JsonEsc ([string]$p.Name)) + ':' + (_JsonVal $p.Value)
+        }
+        return '{' + [string]::Join(',', $parts) + '}'
     }
     function global:ConvertTo-Json {
         param([Parameter(ValueFromPipeline=$true)]$InputObject, [int]$Depth = 10, [switch]$Compress)
-        begin {
-            $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
-            $ser.MaxJsonLength = [int]::MaxValue
-            $ser.RecursionLimit = $Depth + 10
-            $items = @()
-        }
-        process { $items += ,(_JsonNorm $InputObject) }
+        begin { $items = @() }
+        process { $items += ,(_JsonVal $InputObject) }
         end {
-            if ($items.Count -eq 1) { $ser.Serialize($items[0]) } else { $ser.Serialize($items) }
+            if ($items.Count -eq 1) { $items[0] } else { '[' + [string]::Join(',', $items) + ']' }
         }
     }
+    Add-Type -AssemblyName System.Web.Extensions 2>$null
     function global:ConvertFrom-Json {
         param([Parameter(ValueFromPipeline=$true, Mandatory=$true)][string]$InputObject)
         $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
