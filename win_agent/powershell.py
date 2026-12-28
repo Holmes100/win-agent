@@ -49,9 +49,10 @@ class CommandResult:
         return self.returncode == 0
 
 
-# PS 2.0 polyfill: defines ConvertTo-Json / ConvertFrom-Json for Win7 boxes
-# running the stock PowerShell 2.0. Injected once per invocation, zero cost
-# on PS 3.0+ (the if guard skips everything).
+# PS 2.0 polyfill: defines ConvertTo-Json / ConvertFrom-Json and a
+# Get-CimInstance shim (via Get-WmiObject) for Win7 boxes running the stock
+# PowerShell 2.0. Injected once per invocation, zero cost on PS 3.0+ (the if
+# guards skip everything when the real cmdlets exist).
 _PS2_POLYFILL = r"""
 if (-not (Get-Command ConvertTo-Json -ErrorAction SilentlyContinue)) {
     Add-Type -AssemblyName System.Web.Extensions 2>$null
@@ -65,6 +66,13 @@ if (-not (Get-Command ConvertTo-Json -ErrorAction SilentlyContinue)) {
         $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
         $ser.MaxJsonLength = [int]::MaxValue
         $ser.DeserializeObject($InputObject)
+    }
+}
+if (-not (Get-Command Get-CimInstance -ErrorAction SilentlyContinue)) {
+    function global:Get-CimInstance {
+        param([Parameter(Position=0)][string]$ClassName, [string]$Filter)
+        if ($Filter) { Get-WmiObject -Class $ClassName -Filter $Filter }
+        else { Get-WmiObject -Class $ClassName }
     }
 }
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
