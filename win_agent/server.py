@@ -369,6 +369,15 @@ class RootApp:
                 await _http_send(send, 200, self._info_html().encode(),
                                  content_type="text/html; charset=utf-8")
                 return
+            if scope.get("method") == "GET" and path.startswith("/mcp"):
+                # Stateless mode has no server-push channel. Some mcp SDK
+                # versions still answer a GET /mcp (Accept: text/event-stream)
+                # with a 200 SSE stream that never ends — relayed, that 504s
+                # at req_timeout and kills the client's task group. 405 is
+                # what official clients treat as "channel unsupported; skip".
+                await _http_send(send, 405, b'{"error":"GET /mcp unsupported (stateless server)"}',
+                                 content_type="application/json")
+                return
         await self.authed(scope, receive, send)
 
     def _info_html(self) -> str:
