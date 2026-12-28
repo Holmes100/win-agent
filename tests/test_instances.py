@@ -94,3 +94,20 @@ def test_terminate_survives_access_denied(monkeypatch):
     monkeypatch.setattr(instances, "GRACE_SECONDS", 0)
     assert instances.terminate_previous(procs_iter=procs, me_pid=1,
                                         exe_path=r"C:\x\win-agent.exe") == []
+
+
+def test_find_previous_matches_win7_image_name():
+    procs = [{"pid": 7, "name": "win-agent-win7.exe", "exe": r"C:\Users\Administrator\wa-build\dist\win-agent-win7.exe"}]
+    out = instances.find_previous(procs, me_pid=1, exe_path=r"C:\Users\Administrator\wa-build\dist\win-agent-win7.exe")
+    assert [pid for pid, _n, _e in out] == [7]
+
+
+def test_find_previous_matches_hashed_image_name():
+    procs = [{"pid": 9, "name": "win-agent-win7-196d73ac.exe", "exe": ""}]
+    out = instances.find_previous(procs, me_pid=1, exe_path=None)
+    assert [pid for pid, _n, _e in out] == [9]
+
+
+def test_find_previous_skips_non_agent_image():
+    procs = [{"pid": 11, "name": "notwin-agent.exe", "exe": ""}]
+    assert instances.find_previous(procs, me_pid=1, exe_path=None) == []

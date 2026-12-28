@@ -20,8 +20,12 @@ import sys
 from typing import Any, Optional
 
 MUTEX_NAME = "Local\\win-agent-singleton-mutex"
-MATCH_NAMES = {"win-agent.exe"}
+IMAGE_PREFIX = "win-agent"  # win-agent.exe, win-agent-win7.exe, win-agent-win7-<hash>.exe
 GRACE_SECONDS = 5
+
+
+def _is_agent_image(name: str) -> bool:
+    return name.startswith(IMAGE_PREFIX)
 
 # Release manifest: one JSON describing every published build of the same
 # code version. Win7 needs its own PyInstaller build (python >=3.12 cannot
@@ -77,7 +81,7 @@ def stop_all_others(protect: Optional[set] = None) -> list[int]:
         try:
             pid = proc.info["pid"]
             name = (proc.info["name"] or "").lower()
-            if pid in protect or name not in MATCH_NAMES:
+            if pid in protect or not _is_agent_image(name):
                 continue
             proc.terminate()
             killed.append(pid)
@@ -186,7 +190,7 @@ def find_previous(
         if pid is None or pid == me_pid:
             continue
         name = (p.get("name") or "").lower()
-        if name not in MATCH_NAMES:
+        if not _is_agent_image(name):
             continue
         exe = (p.get("exe") or "").lower()
         if exe and mine and exe != mine:

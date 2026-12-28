@@ -37,7 +37,9 @@ def test_run_ps_uses_powershell_shell():
 
 def test_build_argv_powershell_and_cmd():
     ps = P._build_argv("Get-X", "powershell")
-    assert "-NoProfile" in ps and "Get-X" in ps
+    assert "-NoProfile" in ps
+    # a76b177: the command rides the last element behind the UTF-8 wrapper
+    assert "Get-X" in ps[-1]
     cmd = P._build_argv("dir", "cmd")
     assert cmd[0] in ("cmd.exe", "cmd") and "/C" in cmd
 
