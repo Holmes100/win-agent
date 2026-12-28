@@ -23,6 +23,43 @@ MUTEX_NAME = "Local\\win-agent-singleton-mutex"
 MATCH_NAMES = {"win-agent.exe"}
 GRACE_SECONDS = 5
 
+# Release manifest: one JSON describing every published build of the same
+# code version. Win7 needs its own PyInstaller build (python >=3.12 cannot
+# even start on Win7), so the updater picks the right artifact per OS.
+UPDATE_MANIFEST_URL = "https://winmcp.luqinyu.com/pub/win-agent/manifest.json"
+
+
+def pick_update_artifact(manifest_url: str = UPDATE_MANIFEST_URL,
+                         fetch_json: Any = None) -> dict[str, Any]:
+    """Pick this machine's build from the release manifest.
+
+    Returns {"url", "sha256", "version", "channel"} or {"error": ...}.
+    The OS check runs on the *updating* machine, so one manifest serves
+    the whole fleet: Win7 machines select the "win7" channel (python
+    3.11 build), everything newer selects "win".
+    """
+    import json as _json
+    import urllib.request
+
+    if fetch_json is None:
+        def fetch_json(u: str) -> dict[str, Any]:
+            # proxies disabled: fleet machines reach the relay directly
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(u, timeout=60) as resp:
+                return _json.loads(resp.read().decode("utf-8"))
+
+    m = fetch_json(manifest_url)
+    win7 = False
+    if sys.platform == "win32":
+        ver = sys.getwindowsversion()
+        win7 = (ver.major, ver.minor) == (6, 1)
+    key = "win7" if win7 else "win"
+    url = (m.get("urls") or {}).get(key)
+    if not url:
+        return {"error": f"manifest has no build for channel '{key}'"}
+    return {"url": url, "sha256": (m.get("sha256") or {}).get(key),
+            "version": m.get("version"), "channel": key}
+
 
 def stop_all_others(protect: Optional[set] = None) -> list[int]:
     """Terminate every win-agent process except the protected pids.

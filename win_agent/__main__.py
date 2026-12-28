@@ -28,16 +28,26 @@ def main(argv: list[str] | None = None) -> None:
             print("no other win-agent processes found")
         return
 
-    # Subcommand: `win-agent update <url> [sha256]` — download a new exe,
+    # Subcommand: `win-agent update [<url> [sha256]]` — download a new exe,
     # stop siblings, swap (old renamed to .bak) and relaunch. Never touches
     # the singleton mutex (must work while another instance holds it).
+    # With no url, the release manifest is consulted and this machine's OS
+    # picks the artifact (Win7 gets the python-3.11 "win7" channel build).
     if raw and raw[0] == "update":
         from .instances import self_update
         url = raw[1] if len(raw) > 1 else ""
         want = raw[2] if len(raw) > 2 else None
         if not url:
-            print("usage: win-agent update <url> [sha256]")
-            return
+            from .instances import pick_update_artifact
+            picked = pick_update_artifact()
+            if "error" in picked:
+                print(f"cannot pick an update: {picked['error']}")
+                print("usage: win-agent update [<url> [sha256]]")
+                return
+            url = picked["url"]
+            want = picked.get("sha256")
+            print(f"picked the '{picked.get('channel', '?')}' build "
+                  f"(v{picked.get('version', '?')}) for this OS")
         print(f"self-update from {url} ...")
         r = self_update(url, want)
         print(f"self-update: {r}")

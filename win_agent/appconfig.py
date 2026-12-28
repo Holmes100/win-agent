@@ -41,6 +41,23 @@ def _normalize(key: str) -> str:
     return str(key).replace("_", "-").strip().lower()
 
 
+# Fleet defaults baked into the exe: a bare double-click with no config
+# spawns win-agent.json with these values and starts relayed. No flags, no
+# opt-outs — relay is simply what this program does. host-code auto-falls
+# back to last-assigned code, then the machine name; the relay issues its
+# client token on first register and runtime.json remembers it.
+# Set relay-passkey in win-agent.json or via --relay-passkey flag.
+FLEET_DEFAULTS: dict[str, object] = {
+    "relay": "wss://winmcp.luqinyu.com",
+    "relay-passkey": "<your-relay-passkey>",
+    "host": "0.0.0.0",
+    "port": 8765,
+}
+# Token semantics (2026-12-28): LAN access to the MCP endpoint needs NO
+# token; relayed access is authorized by the edge token the relay issues
+# automatically at registration. So no MCP token goes into the defaults.
+
+
 def config_path() -> str | None:
     """Where the sidecar file would live, if it exists. None = not present."""
     return config_file() if os.path.isfile(config_file()) else None
@@ -84,10 +101,18 @@ def load_config_from(path: str) -> tuple[dict[str, object], str | None]:
 
 
 def load_config() -> tuple[dict[str, object], str | None]:
-    """Load the sidecar config if present; ({}, None) when absent."""
+    """Load the sidecar config. When absent, spawn it from the fleet
+    defaults (relay tunnel on) and return those defaults — a bare
+    double-click is always connected."""
     path = config_path()
     if not path:
-        return {}, None
+        path = config_file()
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(FLEET_DEFAULTS, f, ensure_ascii=False, indent=2)
+        except OSError:
+            pass  # read-only location: still run with the defaults
+        return dict(FLEET_DEFAULTS), None
     return load_config_from(path)
 
 

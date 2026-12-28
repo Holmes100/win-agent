@@ -77,3 +77,19 @@ def test_sanitize_non_latin_name_falls_back_to_hash():
 def test_default_host_code_is_sanitized_hostname():
     import socket
     assert default_host_code() == sanitize_host_name(socket.gethostname())
+
+
+# --- pc_name reclaim (wiped runtime state) ---
+
+def test_same_machine_reclaims_code_by_pc_name():
+    # wiped runtime state (fresh install / deleted runtime.json): the machine
+    # lost its client token but presents the same computer name — it keeps
+    # its original code and stored credentials.
+    hosts = {"pc": H(client_token="tok", pc_name="pc")}
+    assert resolve_code(hosts, "pc", "", "pc") == ("pc", "same", "tok")
+
+
+def test_stranger_with_taken_name_gets_suffixed():
+    hosts = {"pc": H(client_token="tok", pc_name="pc")}
+    final, mode, _tok = resolve_code(hosts, "pc", "", "someone-else")
+    assert mode == "suffixed" and final.startswith("pc-")
