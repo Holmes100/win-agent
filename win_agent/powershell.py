@@ -15,6 +15,10 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 IS_WINDOWS = sys.platform == "win32"
+_IS_WIN7 = False
+if IS_WINDOWS:
+    _v = sys.getwindowsversion()
+    _IS_WIN7 = (_v.major, _v.minor) == (6, 1)
 
 # A backend turns (command, shell, timeout) into a CommandResult. It is the
 # only seam between the tools and the real subprocess layer.
@@ -45,14 +49,38 @@ class CommandResult:
         return self.returncode == 0
 
 
+# PS 2.0 polyfill: defines ConvertTo-Json / ConvertFrom-Json for Win7 boxes
+# running the stock PowerShell 2.0. Injected once per invocation, zero cost
+# on PS 3.0+ (the if guard skips everything).
+_PS2_POLYFILL = r"""
+if (-not (Get-Command ConvertTo-Json -ErrorAction SilentlyContinue)) {
+    Add-Type -AssemblyName System.Web.Extensions 2>$null
+    function global:ConvertTo-Json {
+        param([Parameter(ValueFromPipeline=$true)]$InputObject, [int]$Depth = 10)
+        begin { $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer; $ser.MaxJsonLength = [int]::MaxValue; $ser.RecursionLimit = $Depth + 10 }
+        process { $ser.Serialize($InputObject) }
+    }
+    function global:ConvertFrom-Json {
+        param([Parameter(ValueFromPipeline=$true, Mandatory=$true)][string]$InputObject)
+        $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+        $ser.MaxJsonLength = [int]::MaxValue
+        $ser.DeserializeObject($InputObject)
+    }
+}
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+""".strip()
+
+
 def _build_argv(command: str, shell: str) -> list[str]:
     if shell == "powershell":
         exe = "powershell.exe" if IS_WINDOWS else "pwsh"
-        # Force UTF-8 console output so Chinese/special chars survive the pipe
-        wrapped = (
-            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
-            + command
-        )
+        utf8 = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8"
+        if _IS_WIN7:
+            # Win7 / PS 2.0: inject polyfill for missing cmdlets + UTF-8
+            wrapped = _PS2_POLYFILL + "; " + command
+        else:
+            # Win8/10/11: native PowerShell, just force UTF-8 console
+            wrapped = utf8 + "; " + command
         return [exe, "-NoProfile", "-NonInteractive", "-Command", wrapped]
     if shell == "cmd":
         return ["cmd.exe", "/C", command]
