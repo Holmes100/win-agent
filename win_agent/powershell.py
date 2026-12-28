@@ -54,16 +54,29 @@ class CommandResult:
 # PowerShell 2.0. Injected once per invocation, zero cost on PS 3.0+ (the if
 # guards skip everything when the real cmdlets exist).
 _PS2_POLYFILL = r"""
+# sshd/SSH sessions have no real console: PS2 formats output at the default
+# 80-column width and inserts hard newlines mid-string, shredding long JSON
+# lines. Widen the buffer first, and emit arrays one record per line (a
+# newline between elements is legal JSON whitespace, so parsing still works).
+try { $Host.UI.RawUI.BufferSize = New-Object System.Management.Automation.Host.Size(4096, 9999) } catch {}
 if (-not (Get-Command ConvertTo-Json -ErrorAction SilentlyContinue)) {
     # Hand-rolled JSON writer for PS 2.0. JavaScriptSerializer is unusable
     # here: PS2 wraps every value in a PSObject and the serializer walks the
     # whole .NET graph (circular refs on PSParameterizedProperty). This
     # writer unwraps BaseObject first and only ever reads user properties.
     function global:_JsonEsc($s) {
-        $s = [string]$s
-        $s = $s.Replace('\', '\\').Replace('"', '\"')
-        $s = $s.Replace("`r", '\r').Replace("`n", '\n').Replace("`t", '\t')
-        return '"' + $s + '"'
+        $s = ([string]$s).Replace('\', '\\').Replace('"', '\"')
+        $sb = New-Object System.Text.StringBuilder
+        foreach ($ch in $s.ToCharArray()) {
+            $c = [int]$ch
+            if ($c -lt 32) {
+                if ($c -eq 10) { [void]$sb.Append('\n') }
+                elseif ($c -eq 13) { [void]$sb.Append('\r') }
+                elseif ($c -eq 9) { [void]$sb.Append('\t') }
+                else { [void]$sb.Append(('\u{0:x4}' -f $c)) }
+            } else { [void]$sb.Append($ch) }
+        }
+        return '"' + $sb.ToString() + '"'
     }
     function global:_JsonVal($v) {
         if ($null -eq $v) { return 'null' }
@@ -100,7 +113,7 @@ if (-not (Get-Command ConvertTo-Json -ErrorAction SilentlyContinue)) {
         begin { $items = @() }
         process { $items += ,(_JsonVal $InputObject) }
         end {
-            if ($items.Count -eq 1) { $items[0] } else { '[' + [string]::Join(',', $items) + ']' }
+            if ($items.Count -eq 1) { $items[0] } else { '[' + [string]::Join(",`n", $items) + ']' }
         }
     }
     Add-Type -AssemblyName System.Web.Extensions 2>$null
