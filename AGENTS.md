@@ -30,6 +30,10 @@ There are TWO distribution channels and they MUST be built in different places:
 
 ### Win7 build recipe (on the Win7 machine, `C:\Users\Administrator\wa-build`)
 
+The canonical spec lives in the repo as `win-agent-win7.spec` (windowed exe,
+bundles the three shim DLLs); deploy it to `wa-build\build-win7.spec` before
+building so the factory never drifts from the repo.
+
 0. Reach the box: `ssh administrator@<win7-box-lan-ip>` (credentials with the
    operator; SFTP works; SSH-launched processes run in the interactive session
    despite being spawned by sshd).
