@@ -377,6 +377,11 @@ deploy/           systemd unit + Caddyfile for the public relay
 
 ## Build a single Windows `.exe`
 
+> **Windows 7 builds are DIFFERENT**: they must be produced on the Win7
+> machine's build factory (`C:\Users\Administrator\wa-build`) — a dev-box
+> build is dead on arrival on Win7. See **AGENTS.md** for the full recipe
+> and the PS 2.0 compatibility rules.
+
 PyInstaller can bundle the server into one `.exe` that runs without Python.
 **It must be built on Windows** (no cross-compile). On a Windows box:
 
