@@ -14,12 +14,15 @@ async def get_system_info() -> dict[str, Any]:
 $os = Get-CimInstance Win32_OperatingSystem
 $cs = Get-CimInstance Win32_ComputerSystem
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+# PS2/Get-WmiObject path returns WMI datetime strings, PS3+ CIM returns DateTime
+$bt = $os.LastBootUpTime
+if ($bt -is [string]) { $bt = [System.Management.ManagementDateTimeConverter]::ToDateTime($bt) }
 [PSCustomObject]@{
   hostname        = $env:COMPUTERNAME
   os              = ($os.Caption + ' (build ' + $os.BuildNumber + ')')
   version         = $os.Version
-  last_boot       = $os.LastBootUpTime.ToString('yyyy-MM-ddTHH:mm:sszzz')
-  uptime_hours    = [Math]::Round(((Get-Date) - $os.LastBootUpTime).TotalHours, 1)
+  last_boot       = $bt.ToString('yyyy-MM-ddTHH:mm:sszzz')
+  uptime_hours    = [Math]::Round(((Get-Date) - $bt).TotalHours, 1)
   manufacturer    = $cs.Manufacturer
   model           = $cs.Model
   cpu             = $cpu.Name

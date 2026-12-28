@@ -56,10 +56,33 @@ class CommandResult:
 _PS2_POLYFILL = r"""
 if (-not (Get-Command ConvertTo-Json -ErrorAction SilentlyContinue)) {
     Add-Type -AssemblyName System.Web.Extensions 2>$null
+    # Normalize PSObjects (Select-Object output) to hashtables and unwrap
+    # collections — JavaScriptSerializer only speaks dicts/lists/scalars.
+    function global:_JsonNorm($v) {
+        if ($v -is [System.Management.Automation.PSCustomObject]) {
+            $h = @{}
+            foreach ($p in $v.PSObject.Properties) { $h[$p.Name] = _JsonNorm $p.Value }
+            return $h
+        }
+        if ($v -is [System.Collections.IEnumerable] -and -not ($v -is [string])) {
+            $a = @()
+            foreach ($e in $v) { $a += ,(_JsonNorm $e) }
+            return $a
+        }
+        return $v
+    }
     function global:ConvertTo-Json {
-        param([Parameter(ValueFromPipeline=$true)]$InputObject, [int]$Depth = 10)
-        begin { $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer; $ser.MaxJsonLength = [int]::MaxValue; $ser.RecursionLimit = $Depth + 10 }
-        process { $ser.Serialize($InputObject) }
+        param([Parameter(ValueFromPipeline=$true)]$InputObject, [int]$Depth = 10, [switch]$Compress)
+        begin {
+            $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+            $ser.MaxJsonLength = [int]::MaxValue
+            $ser.RecursionLimit = $Depth + 10
+            $items = @()
+        }
+        process { $items += ,(_JsonNorm $InputObject) }
+        end {
+            if ($items.Count -eq 1) { $ser.Serialize($items[0]) } else { $ser.Serialize($items) }
+        }
     }
     function global:ConvertFrom-Json {
         param([Parameter(ValueFromPipeline=$true, Mandatory=$true)][string]$InputObject)
